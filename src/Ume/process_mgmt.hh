@@ -26,4 +26,6 @@ extern "C" [[noreturn]] void error_stop(char const msg[]);
 
 } // namespace Ume
 
+extern "C" void show_backtrace();
+
 #endif

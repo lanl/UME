@@ -19,6 +19,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <cxxabi.h>
 #ifdef HAVE_MPI
 #include <mpi.h>
 #endif
@@ -42,7 +43,7 @@ void show_backtrace() {
   /* Limit on the number of stack frames output.
    * Set to a large number to disable. */
   constexpr int max_stack_frames = 0xFFFF;
-  constexpr int namelen = 512;
+  constexpr int namelen = 0xFFF;
 
   unw_context_t uc;
   if (unw_getcontext(&uc)) {
@@ -69,9 +70,16 @@ void show_backtrace() {
           ip = 0xDEADBEEF;
         if (unw_get_reg(&cursor, UNW_REG_SP, &sp))
           sp = 0xDEADBEEF;
+        /* Demangle the C++ symbol name when we can; __cxa_demangle returns
+           null and a non-zero status for anything it cannot parse (a C symbol,
+           for instance), in which case fall back to the raw name. */
+        int status = 0;
+        char *demangled = abi::__cxa_demangle(procname, nullptr, nullptr,
+            &status);
         std::printf("%2d: ip = %#010lx, sp = %#014lx: %s\n", stack_frame_count,
             static_cast<unsigned long>(ip), static_cast<unsigned long>(sp),
-            procname);
+            status == 0 ? demangled : procname);
+        std::free(demangled);
       }
     }
     stack_frame_count += 1;

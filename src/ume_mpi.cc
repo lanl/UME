@@ -62,6 +62,9 @@ void report_gradient_mismatches(int const mype,
 } // namespace
 
 int main(int argc, char *argv[]) {
+  /* Register backtrace handler */
+  std::set_terminate(show_backtrace);
+
   /* Initialize MPI and instantiate the MPI Transport. */
   Ume::Comm::MPI comm(&argc, &argv);
 
