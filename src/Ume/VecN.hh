@@ -53,20 +53,36 @@ public:
     data_.fill(v);
     return *this;
   }
+  /*! NOTE: these subscript through `data()` rather than std::array's own
+      operator[]. Fedora's libstdc++ enables _GLIBCXX_ASSERTIONS by default,
+      whose bounds check calls std::__glibcxx_assert_fail() -> abort(). That
+      is not callable from device code, and emitting it into a CUDA kernel
+      fails at the ptxas stage with "Unresolved extern function 'abort'".
+      KOKKOS_ASSERT keeps the bounds check in debug builds, routed through
+      Kokkos::abort(), which is device-safe. */
   KOKKOS_INLINE_FUNCTION
-  constexpr T &operator[](size_t const i) { return data_[i]; }
+  constexpr T &operator[](size_t const i) {
+    KOKKOS_ASSERT(i < N);
+    return data_.data()[i];
+  }
   KOKKOS_INLINE_FUNCTION
-  constexpr T const &operator[](size_t const i) const { return data_[i]; }
+  constexpr T const &operator[](size_t const i) const {
+    KOKKOS_ASSERT(i < N);
+    return data_.data()[i];
+  }
+  /*! The arithmetic operators below subscript through `data()` for the same
+      reason as operator[] above. Their loops are bounded by N, so no
+      KOKKOS_ASSERT is needed. */
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator+=(const_ref rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] += rhs.data_[i];
+      data_.data()[i] += rhs.data_.data()[i];
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator+=(T const &rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] += rhs;
+      data_.data()[i] += rhs;
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
@@ -82,13 +98,13 @@ public:
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator-=(const_ref rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] -= rhs.data_[i];
+      data_.data()[i] -= rhs.data_.data()[i];
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator-=(T const &rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] -= rhs;
+      data_.data()[i] -= rhs;
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
@@ -104,13 +120,13 @@ public:
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator*=(const_ref rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] *= rhs.data_[i];
+      data_.data()[i] *= rhs.data_.data()[i];
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator*=(T const &rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] *= rhs;
+      data_.data()[i] *= rhs;
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
@@ -126,13 +142,13 @@ public:
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator/=(const_ref rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] /= rhs.data_[i];
+      data_.data()[i] /= rhs.data_.data()[i];
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator/=(T const &rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] /= rhs;
+      data_.data()[i] /= rhs;
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
