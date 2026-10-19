@@ -121,8 +121,15 @@ target_compile_options(Ume
 
 if (Kokkos_ENABLE_CUDA)
   if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    # Clang offload
+    # Clang offload. Note nvcc_wrapper reports as GNU (it wraps the host
+    # compiler), so it correctly takes the nvcc branch below.
     target_compile_options(Ume PUBLIC -Wno-unknown-cuda-version -Wno-deprecated-attributes)
+    # Clang applies relaxed constexpr by default and rejects
+    # --expt-relaxed-constexpr as an unknown argument.
+    if (NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+      # Clang emits device debug info with plain -g; it has no -G.
+      target_compile_options(Ume PUBLIC -g)
+    endif()
   else()
     # nvcc + GNU
     target_compile_options(Ume PUBLIC --expt-relaxed-constexpr)
