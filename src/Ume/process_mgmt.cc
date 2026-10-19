@@ -31,7 +31,7 @@
 #endif
 
 static bool ume_is_initialized = false;
-[[maybe_unused]] static bool ume_is_finalized = false;
+static bool ume_is_finalized = false;
 
 namespace {
 
@@ -146,6 +146,19 @@ namespace Ume {
 void initialize(int &argc, char *argv[]) {
   Kokkos::initialize(argc, argv);
 
+  /* Several drivers report a bad input by calling exit() from deep inside a
+     parser, which skips the finalize() at the end of main.  Kokkos then tears
+     its backend down during static destruction, which the CUDA backend reports
+     as a cudaErrorCudartUnloading abort -- turning a clean "bad input" exit
+     into a crash.  Registering finalize() here, after Kokkos::initialize has
+     constructed its own statics, means exit() runs it first.  finalize() is
+     idempotent, so the normal path that calls it explicitly is unaffected. */
+  static bool at_exit_registered = false;
+  if (!at_exit_registered) {
+    at_exit_registered = true;
+    std::atexit([] { finalize(); });
+  }
+
   if (!GetMemPool().IsInitialized()) {
     GetMemPool().IsInitialized() = true;
 
@@ -167,9 +180,12 @@ void initialize(int &argc, char *argv[]) {
   ume_is_initialized = true;
 }
 
-/* First finalize the memory pool, then Kokkos */
+/* First finalize the memory pool, then Kokkos.
+   Idempotent: initialize() registers this with atexit() to cover the drivers
+   that exit() out of a parser, so it can run both explicitly and again at
+   exit. */
 void finalize() {
-  if (ume_is_initialized) {
+  if (ume_is_initialized && !ume_is_finalized) {
     GetMemPool().Pool().Finalize();
     Kokkos::finalize();
   }

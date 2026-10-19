@@ -372,6 +372,10 @@ function(add_scale_mesh_stitch_test name expected)
     COMMAND ${CMAKE_COMMAND}
       -DPROGRAM=$<TARGET_FILE:point_mesh>
       "-DARGS=print$<SEMICOLON>${_output}"
+      # These helpers initialize Kokkos, which warns about an unset
+      # OMP_PROC_BIND on stdout; the expected output is anchored, so keep it
+      # quiet.
+      -DENV=OMP_PROC_BIND=false
       -DSTATUS=0
       "-DEXPECT=^${expected}$"
       ${_exit_status_check})
@@ -477,6 +481,9 @@ add_test(NAME scale_mesh_stitched_entities
   COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:entity_mesh>
     "-DARGS=print$<SEMICOLON>${_entity_output}"
+    # entity_mesh initializes Kokkos, which warns about an unset OMP_PROC_BIND
+    # on stdout; the expected output is anchored, so keep it quiet.
+    -DENV=OMP_PROC_BIND=false
     -DSTATUS=0
     "-DEXPECT=^${_entity_expected}[\r\n]*$"
     ${_exit_status_check})

@@ -61,17 +61,11 @@ void report_gradient_mismatches(int const mype,
 
 } // namespace
 
-int main(int argc, char *argv[]) {
-  /* Register backtrace handler */
-  std::set_terminate(show_backtrace);
-
-  /* Initialize MPI and instantiate the MPI Transport. */
-  Ume::Comm::MPI comm(&argc, &argv);
-
-  /* Initialize Kokkos and the memory pool. This should happen right
-   * after the call to MPI_Init for best performance. */
-  Ume::initialize(argc, argv);
-
+/*! The body of ume_mpi.
+    This is kept separate from main() so that the Mesh is destroyed before
+    Ume::finalize() runs: a Mesh owns Kokkos views, which must be released
+    while Kokkos is still initialized. */
+static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
   constexpr std::string_view usage{"Usage: ume_mpi <basename> [-i <count>]"};
 
   /* After Ume::initialize, which takes argc by reference and strips the
@@ -275,9 +269,22 @@ int main(int argc, char *argv[]) {
   if (comm.pe() == 0)
     std::cout << "Done." << std::endl;
 
+  return EXIT_SUCCESS;
+}
+
+int main(int argc, char *argv[]) {
+  /* Initialize MPI and instantiate the MPI Transport. */
+  Ume::Comm::MPI comm(&argc, &argv);
+
+  /* Initialize Kokkos and the memory pool. This should happen right
+   * after the call to MPI_Init for best performance. */
+  Ume::initialize(argc, argv);
+
+  int const retval = run(argc, argv, comm);
+
   Ume::finalize();
   comm.stop();
-  return EXIT_SUCCESS;
+  return retval;
 }
 
 namespace {

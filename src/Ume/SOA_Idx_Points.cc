@@ -60,7 +60,7 @@ bool Points::VAR_point_to_zones::init_() const {
   int const pll = points().size();
   int const cll = corners().size();
   int const zll = zones().size();
-  auto const &c2z{caccess_intv("m:c>z")};
+  auto const c2z{Ume::host_mirror_of(caccess_inta("m:c>z"))};
   auto const &c2p{caccess_intv("m:c>p")};
   auto &p2zs = mydata_intrr();
 

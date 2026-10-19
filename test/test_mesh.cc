@@ -17,6 +17,7 @@
 */
 
 #include "Ume/Mesh_Base.hh"
+#include "index_map_access.hh"
 #include "Ume/SOA_Idx_Mesh.hh"
 #include "Ume/face_area.hh"
 #include "Ume/gradient.hh"
@@ -431,8 +432,10 @@ TEST_CASE("zone and face centroids count every point, whichever thread "
     std::fill(mesh.zones.mask.begin(), mesh.zones.mask.end(), short{1});
     std::fill(mesh.faces.mask.begin(), mesh.faces.mask.end(), short{1});
 
-    auto &c_to_z = mesh.ds->access_intv("m:c>z");
-    auto &c_to_p = mesh.ds->access_intv("m:c>p");
+    /* The corner maps are INTA_T, so build them host-side and store them
+       through the helper; the side maps are still INTV_T and are filled in
+       place. */
+    Ume::DS_Types::INTV_T c_to_z(nmember), c_to_p(nmember);
     auto &s_to_f = mesh.ds->access_intv("m:s>f");
     auto &s_to_p1 = mesh.ds->access_intv("m:s>p1");
     for (int m = 0; m < nmember; ++m) {
@@ -441,6 +444,8 @@ TEST_CASE("zone and face centroids count every point, whichever thread "
       mesh.corners.mask[m] = mesh.sides.mask[m] =
           is_masked(m) ? short{0} : short{1};
     }
+    Ume::Test::set_index_map(*mesh.ds, "m:c>z", c_to_z);
+    Ume::Test::set_index_map(*mesh.ds, "m:c>p", c_to_p);
 
     Ume::DS_Types::VEC3V_T const zone_reference =
         serial_centroids(nelem, c_to_z, c_to_p, mesh.corners.mask, pcoord);
@@ -800,7 +805,8 @@ void populate(Mesh &mesh, bool const with_iotas) {
   if (with_iotas)
     maps.insert(maps.end(), {"m:a>z", "m:a>f", "m:a>p", "m:a>e", "m:a>s"});
   for (char const *const map : maps)
-    mesh.ds->access_intv(map) = distinct_values<int>(next, total);
+    Ume::Test::set_index_map(
+        *mesh.ds, map, distinct_values<int>(next, total));
 }
 
 /* Whether `is` has been read to its end. */

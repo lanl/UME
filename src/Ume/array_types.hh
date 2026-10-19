@@ -17,6 +17,8 @@
 #define UME_ARRAY_TYPES_HH
 
 #include "memory.hh"
+#include "utils.hh"
+#include <concepts>
 
 /* Basic scratch array types -- memory managed by Kokkos */
 
@@ -101,6 +103,18 @@ inline auto NewArrayRank4(const std::string &name, const int dim0,
 template <typename T>
 using ArrayRank1 = Kokkos::View<T *, DefaultMemSpace, MemUnmanaged>;
 
+/* Managed Rank-1 array type for Datastore-resident fields.
+ * NOTE: unlike ArrayRank1, this view *owns* its allocation. The Datastore
+ * holds the only handle to a field, so the view itself has to keep the memory
+ * alive; an unmanaged view would leave the Datastore holding a dangling
+ * pointer as soon as whatever allocated the memory went away. In particular,
+ * assigning a NewArrayRank1() result into an unmanaged view slices off the
+ * LifetimeWrapper reference count and releases the pool block immediately.
+ * Kokkos must be initialized before one of these is resized/allocated, and
+ * they must all be destroyed before Kokkos is finalized.
+ */
+template <typename T> using MArrayRank1 = Kokkos::View<T *, DefaultMemSpace>;
+
 template <typename T>
 using ArrayRank2 = Kokkos::View<T **, MemLayout, DefaultMemSpace, MemUnmanaged>;
 
@@ -111,5 +125,101 @@ using ArrayRank3 =
 template <typename T>
 using ArrayRank4 =
     Kokkos::View<T ****, MemLayout, DefaultMemSpace, MemUnmanaged>;
+
+namespace Ume {
+
+//! Matches any Rank-1 Kokkos view
+/*! Used to constrain the array overloads below so that they are preferred over
+    the generic scalar `write_bin`/`read_bin` templates in utils.hh, which would
+    otherwise happily memcpy the view *handle* instead of its contents. */
+template <typename V>
+concept Rank1View = Kokkos::is_view_v<V> && (V::rank() == 1);
+
+//! Return a host-accessible, readable mirror of a Rank-1 view
+/*! When the view already lives in a host-accessible space this aliases the
+    original rather than copying. */
+template <Rank1View V> inline auto host_mirror_of(V const &v) {
+  return Kokkos::create_mirror_view_and_copy(HostSpace{}, v);
+}
+
+//! Resize a Rank-1 view, preserving the overlapping elements
+/*! Equivalent to Kokkos::resize(), but avoids the loop-bound underflow that
+    Kokkos::resize() hits when either the old or new extent is zero.
+    Contents are preserved because callers such as Entity::resize() grow an
+    already-populated map and then read back the original elements. */
+template <Rank1View V> void array_resize(V &data, size_t const len) {
+  if (data.extent(0) == len)
+    return;
+  if (len == 0 || data.extent(0) == 0) {
+    /* Nothing to carry over in either direction, so skip the copy entirely. */
+    Kokkos::realloc(data, len);
+    return;
+  }
+  Kokkos::resize(data, len);
+}
+
+//! Binary write for a Rank-1 view
+/*! The on-disk format is identical to the std::vector overload in utils.hh, so
+    a field can be migrated between INTV and INTA without invalidating existing
+    Ume binary files. */
+template <Rank1View V> void write_bin(std::ostream &os, V const &data) {
+  using T = typename V::non_const_value_type;
+  auto const h = host_mirror_of(data);
+  size_t const len = h.extent(0);
+  write_bin(os, len);
+  if (len > 0) {
+    os.write(reinterpret_cast<char const *>(h.data()),
+        static_cast<std::streamsize>(sizeof(T) * len));
+  }
+  os << '\n';
+}
+
+//! Binary read for a Rank-1 view
+/*! NOTE: this resizes `data` to the stored length, so Kokkos must already be
+    initialized when this is called. */
+template <Rank1View V> void read_bin(std::istream &is, V &data) {
+  using T = typename V::non_const_value_type;
+  size_t len{0};
+  read_bin(is, len);
+  /* A stream that ends inside the length word leaves the bytes it got in
+     `len`; a failed read is an empty one.  Without this, a corrupt or
+     truncated input reaches the allocator as a garbage length -- a wrong tag
+     in the mesh format asks for 512 TiB and aborts, rather than failing the
+     stream the way the std::vector reader in utils.hh does. */
+  if (!is)
+    len = 0;
+  /* realloc rather than array_resize: the contents are about to be
+     overwritten, so there is nothing worth preserving. */
+  Kokkos::realloc(data, len);
+  if (len > 0) {
+    /* Read into a host mirror, then push it back to the view's space. The
+       mirror aliases `data` when that is already host-accessible, in which
+       case the deep_copy is a no-op. */
+    auto h = Kokkos::create_mirror_view(HostSpace{}, data);
+    is.read(reinterpret_cast<char *>(h.data()),
+        static_cast<std::streamsize>(sizeof(T) * len));
+    Kokkos::deep_copy(data, h);
+  }
+  Ume::skip_line(is);
+}
+
+//! Element-wise equality for two Rank-1 views
+/*! NOTE: Kokkos::View::operator== compares *handles* (is this the same
+    allocation?), not contents, so it cannot be used to compare two
+    independently-read fields. */
+template <Rank1View V, Rank1View W>
+bool array_equal(V const &lhs, W const &rhs) {
+  if (lhs.extent(0) != rhs.extent(0))
+    return false;
+  auto const hl = host_mirror_of(lhs);
+  auto const hr = host_mirror_of(rhs);
+  for (size_t i = 0; i < hl.extent(0); ++i) {
+    if (!(hl(i) == hr(i)))
+      return false;
+  }
+  return true;
+}
+
+} // namespace Ume
 
 #endif

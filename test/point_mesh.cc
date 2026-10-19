@@ -26,6 +26,7 @@
 */
 
 #include "Ume/SOA_Idx_Mesh.hh"
+#include "Ume/process_mgmt.hh"
 #include <array>
 #include <charconv>
 #include <cstdlib>
@@ -130,11 +131,21 @@ int print_mesh(char const *const fname) {
 
 int main(int argc, char *argv[]) {
   std::span<char *const> const args(argv, static_cast<std::size_t>(argc));
-  if (args.size() >= 3 && std::string_view{args[1]} == "write")
-    return write_mesh(args[2], args.subspan(3));
-  if (args.size() == 3 && std::string_view{args[1]} == "print")
-    return print_mesh(args[2]);
-  std::cerr << "Usage: point_mesh write <output.ume> [<x>[,<y>,<z>]...]\n"
-               "       point_mesh print <input.ume>\n";
-  return EXIT_FAILURE;
+  bool const known = args.size() >= 3 &&
+      (std::string_view{args[1]} == "write" ||
+          std::string_view{args[1]} == "print");
+  if (!known) {
+    std::cerr << "Usage: point_mesh write <output.ume> [<x>[,<y>,<z>]...]\n"
+                 "       point_mesh print <input.ume>\n";
+    return EXIT_FAILURE;
+  }
+
+  /* A Mesh owns Kokkos views, so Kokkos has to be up before one is created
+     and still up when it is destroyed. */
+  Ume::initialize(argc, argv);
+  int const status = std::string_view{args[1]} == "write"
+      ? write_mesh(args[2], args.subspan(3))
+      : print_mesh(args[2]);
+  Ume::finalize();
+  return status;
 }

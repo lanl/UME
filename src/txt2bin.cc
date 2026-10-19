@@ -19,6 +19,8 @@
 
 #include "Ume/SOA_Idx_Mesh.hh"
 #include "Ume/Timer.hh"
+#include "Ume/mem_exec_spaces.hh"
+#include "Ume/process_mgmt.hh"
 #include "Ume/utils.hh"
 #include <cstdlib>
 #include <fstream>
@@ -31,21 +33,19 @@ using Ume::skip_line;
 
 int read(std::istream &is, Mesh &m);
 
-int main(int argc, char *argv[]) {
-  if (argc != 3) {
-    std::cerr << "Usage: txt2bin <infile> <outfile>" << std::endl;
-    return 1;
-  }
-
+/*! The body of txt2bin.
+    This is kept separate from main() so that every Mesh is destroyed before
+    Ume::finalize() runs: a Mesh now owns Kokkos views, which must be released
+    while Kokkos is still initialized. */
+static int run(char const *const infile, char const *const outfile) {
   double txt_read_time;
   Mesh m;
   {
     int retval;
-    std::cout << "Reading text file \"" << argv[1] << "\"" << std::endl;
-    std::ifstream is(argv[1]);
+    std::cout << "Reading text file \"" << infile << "\"" << std::endl;
+    std::ifstream is(infile);
     if (!is) {
-      std::cerr << "Couldn't open \"" << argv[1] << "\" for reading"
-                << std::endl;
+      std::cerr << "Couldn't open \"" << infile << "\" for reading" << std::endl;
       return 2;
     }
     Ume::Timer timer;
@@ -63,10 +63,10 @@ int main(int argc, char *argv[]) {
   }
 
   {
-    std::cout << "Writing binary file \"" << argv[2] << "\"" << std::endl;
-    std::ofstream os(argv[2]);
+    std::cout << "Writing binary file \"" << outfile << "\"" << std::endl;
+    std::ofstream os(outfile);
     if (!os) {
-      std::cerr << "Couldn't open \"" << argv[2] << "\" for writing"
+      std::cerr << "Couldn't open \"" << outfile << "\" for writing"
                 << std::endl;
       return 4;
     }
@@ -76,7 +76,7 @@ int main(int argc, char *argv[]) {
     timer.stop();
     os.close();
     if (!os) {
-      std::cerr << "Unable to write a mesh to file \"" << argv[2] << "\"."
+      std::cerr << "Unable to write a mesh to file \"" << outfile << "\"."
                 << std::endl;
       return 4;
     }
@@ -85,16 +85,16 @@ int main(int argc, char *argv[]) {
 
   {
     Mesh m2;
-    std::cout << "Reading binary file \"" << argv[2] << "\" for verification"
+    std::cout << "Reading binary file \"" << outfile << "\" for verification"
               << std::endl;
-    std::ifstream is(argv[2]);
+    std::ifstream is(outfile);
     Ume::Timer timer;
     timer.start();
     m2.read(is);
     timer.stop();
     is.close();
     if (!is) {
-      std::cerr << "Unable to read a mesh from file \"" << argv[2] << "\"."
+      std::cerr << "Unable to read a mesh from file \"" << outfile << "\"."
                 << std::endl;
       return 2;
     }
@@ -113,6 +113,20 @@ int main(int argc, char *argv[]) {
   }
 
   return 0;
+}
+
+int main(int argc, char *argv[]) {
+  if (argc != 3) {
+    std::cerr << "Usage: txt2bin <infile> <outfile>" << std::endl;
+    return 1;
+  }
+
+  /* A Mesh allocates Kokkos views, so Kokkos has to be up before one is
+     created and still up when the last one is destroyed. */
+  Ume::initialize(argc, argv);
+  int const retval = run(argv[1], argv[2]);
+  Ume::finalize();
+  return retval;
 }
 
 namespace {
@@ -463,7 +477,10 @@ void read_corners(std::istream &is, Corners &corners, const int kkcl,
   int idx;
   corners.resize(kkcl, kkcll, kkcgl);
   auto &p = corners.ds().access_intv("m:c>p");
-  auto &z = corners.ds().access_intv("m:c>z");
+  auto &z = corners.ds().access_inta("m:c>z");
+  /* m:c>z may live in a device memory space, which cannot be indexed from the
+     host. Fill a host mirror element-wise, then push it back to `z`. */
+  auto h_z = Kokkos::create_mirror_view(HostSpace{}, z);
   for (int i = 0; i < kkcll; ++i) {
     idx = -1;
     is >> idx;
@@ -471,10 +488,11 @@ void read_corners(std::istream &is, Corners &corners, const int kkcl,
       std::cerr << "Face " << i + 1 << " read error" << std::endl;
       exit(1);
     }
-    is >> corners.mask[i] >> corners.comm_type[i] >> p[i] >> z[i] >> std::ws;
+    is >> corners.mask[i] >> corners.comm_type[i] >> p[i] >> h_z(i) >> std::ws;
     --p[i];
-    --z[i];
+    --h_z(i);
   }
+  Kokkos::deep_copy(z, h_z);
   expect_line(is, "Ghost Corners");
   skip_line(is);
   for (int i = 0; i < kkcgl; ++i) {
