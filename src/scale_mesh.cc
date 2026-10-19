@@ -305,7 +305,7 @@ void stitch(Ume::SOA_Idx::Mesh &mesh, const int dim) {
   double_entity_count(mesh.corners);
 
   // Update Corner Maps of new Corners
-  auto &c_to_p_map = mesh.ds->access_intv("m:c>p");
+  auto &c_to_p_map = mesh.ds->access_inta("m:c>p");
   auto &c_to_z_map = mesh.ds->access_inta("m:c>z");
 
   update_entity(c_to_p_map, original_corners_total, new_corners_total,

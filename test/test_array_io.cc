@@ -183,28 +183,30 @@ TEST_CASE("array_resize preserves contents", "[INTA_T]") {
   }
 }
 
-/*! End-to-end check of the m:c>z migration: Corners::resize/write/read and
-    operator== must all work now that m:c>z is an INTA_T. This is the path
-    txt2bin's write/read verification exercises. */
-TEST_CASE("corners round-trip with INTA m:c>z", "[Mesh][INTA_T]") {
+/*! End-to-end check of the corner map migration: Corners::resize/write/read
+    and operator== must all work now that m:c>z and m:c>p are INTA_T. This is
+    the path txt2bin's write/read verification exercises. */
+TEST_CASE("corners round-trip with INTA corner maps", "[Mesh][INTA_T]") {
   int const local = 24, total = 32, ghost = 8;
 
   Ume::SOA_Idx::Mesh out;
   out.corners.resize(local, total, ghost);
 
-  /* m:c>z is now device-resident; fill it through a host mirror. */
+  /* Both maps are now device-resident; fill them through host mirrors. */
   auto &c2z = out.corners.ds().access_inta("m:c>z");
+  auto &c2p = out.corners.ds().access_inta("m:c>p");
   REQUIRE(c2z.extent(0) == static_cast<size_t>(total));
+  REQUIRE(c2p.extent(0) == static_cast<size_t>(total));
   {
-    auto h = Kokkos::create_mirror_view(HostSpace{}, c2z);
-    for (int c = 0; c < total; ++c)
-      h(c) = (c * 7) % 11;
-    Kokkos::deep_copy(c2z, h);
+    auto hz = Kokkos::create_mirror_view(HostSpace{}, c2z);
+    auto hp = Kokkos::create_mirror_view(HostSpace{}, c2p);
+    for (int c = 0; c < total; ++c) {
+      hz(c) = (c * 7) % 11;
+      hp(c) = (c * 5) % 13;
+    }
+    Kokkos::deep_copy(c2z, hz);
+    Kokkos::deep_copy(c2p, hp);
   }
-
-  auto &c2p = out.corners.ds().access_intv("m:c>p");
-  for (int c = 0; c < total; ++c)
-    c2p[c] = (c * 5) % 13;
 
   for (int c = 0; c < total; ++c) {
     out.corners.mask[c] = static_cast<short>(c % 3);
@@ -218,20 +220,28 @@ TEST_CASE("corners round-trip with INTA m:c>z", "[Mesh][INTA_T]") {
   in.corners.read(iobuf);
 
   REQUIRE(in.corners.size() == total);
-  REQUIRE(in.corners.ds().caccess_inta("m:c>z").extent(0) ==
-      static_cast<size_t>(total));
-  REQUIRE(Ume::array_equal(out.corners.ds().caccess_inta("m:c>z"),
-      in.corners.ds().caccess_inta("m:c>z")));
+  for (char const *map : {"m:c>z", "m:c>p"}) {
+    REQUIRE(in.corners.ds().caccess_inta(map).extent(0) ==
+        static_cast<size_t>(total));
+    REQUIRE(Ume::array_equal(out.corners.ds().caccess_inta(map),
+        in.corners.ds().caccess_inta(map)));
+  }
   REQUIRE(out.corners == in.corners);
 
-  /* A difference in m:c>z alone must make the corners compare unequal --
+  /* A difference in either map alone must make the corners compare unequal --
      otherwise txt2bin's verification would silently pass on corrupt data. */
-  {
-    auto &in_c2z = in.corners.ds().access_inta("m:c>z");
-    auto h = Kokkos::create_mirror_view(HostSpace{}, in_c2z);
-    Kokkos::deep_copy(h, in_c2z);
+  for (char const *map : {"m:c>z", "m:c>p"}) {
+    auto &in_map = in.corners.ds().access_inta(map);
+    auto h = Kokkos::create_mirror_view(HostSpace{}, in_map);
+    Kokkos::deep_copy(h, in_map);
     h(total / 2) += 1;
-    Kokkos::deep_copy(in_c2z, h);
+    Kokkos::deep_copy(in_map, h);
+
+    REQUIRE_FALSE(out.corners == in.corners);
+
+    /* Restore, so the next iteration tests its map in isolation. */
+    h(total / 2) -= 1;
+    Kokkos::deep_copy(in_map, h);
+    REQUIRE(out.corners == in.corners);
   }
-  REQUIRE_FALSE(out.corners == in.corners);
 }

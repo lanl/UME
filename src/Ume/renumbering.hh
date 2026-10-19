@@ -76,10 +76,15 @@ void renumber_a(SOA_Idx::Mesh &mesh);
 
 //! Renumber entity X based on Y.
 /*! Assumes that Y is already renumbered smoothly, so that ordering X
- * based on Y will produce a smooth ordering of X. */
-template <typename MeshEntity1, typename MeshEntity2>
+ * based on Y will produce a smooth ordering of X.
+ *
+ * `x_to_y_map` is templated because connectivity maps may be stored either as
+ * INTV_T (std::vector) or INTA_T (a Kokkos view); both support size() and
+ * subscripting, which is all this function needs. An INTA_T must be passed as
+ * a host-accessible mirror, since this runs on the host. */
+template <typename MeshEntity1, typename MeshEntity2, typename XToYMap>
 void new_numbering(MeshEntity1 const &x, MeshEntity2 const &y,
-                    DS_Types::INTV_T const &x_to_y_map,
+                    XToYMap const &x_to_y_map,
                     int &x_max, DS_Types::INTV_T &x_to_xnew_map) {
   static_assert(std::is_base_of<SOA_Idx::Entity, MeshEntity1>::value);
   static_assert(std::is_base_of<SOA_Idx::Entity, MeshEntity2>::value);

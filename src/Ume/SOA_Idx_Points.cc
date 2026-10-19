@@ -61,7 +61,7 @@ bool Points::VAR_point_to_zones::init_() const {
   int const cll = corners().size();
   int const zll = zones().size();
   auto const c2z{Ume::host_mirror_of(caccess_inta("m:c>z"))};
-  auto const &c2p{caccess_intv("m:c>p")};
+  auto const c2p{Ume::host_mirror_of(caccess_inta("m:c>p"))};
   auto &p2zs = mydata_intrr();
 
   p2zs.init(pll);
@@ -134,7 +134,7 @@ bool Points::VAR_point_to_real_corners::init_() const {
   VAR_INIT_PREAMBLE("VAR_point_to_zones");
   int const pll = points().size();
   int const cl = corners().local_size();
-  auto const &c2p{caccess_intv("m:c>p")};
+  auto const c2p{Ume::host_mirror_of(caccess_inta("m:c>p"))};
   auto const &cmask{corners().mask};
   auto &p2rc = mydata_intrr();
 

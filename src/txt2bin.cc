@@ -476,10 +476,11 @@ void read_corners(std::istream &is, Corners &corners, const int kkcl,
     const int kkcll, const int kkcgl) {
   int idx;
   corners.resize(kkcl, kkcll, kkcgl);
-  auto &p = corners.ds().access_intv("m:c>p");
+  auto &p = corners.ds().access_inta("m:c>p");
   auto &z = corners.ds().access_inta("m:c>z");
-  /* m:c>z may live in a device memory space, which cannot be indexed from the
-     host. Fill a host mirror element-wise, then push it back to `z`. */
+  /* These maps may live in a device memory space, which cannot be indexed
+     from the host. Fill host mirrors element-wise, then push them back. */
+  auto h_p = Kokkos::create_mirror_view(HostSpace{}, p);
   auto h_z = Kokkos::create_mirror_view(HostSpace{}, z);
   for (int i = 0; i < kkcll; ++i) {
     idx = -1;
@@ -488,10 +489,12 @@ void read_corners(std::istream &is, Corners &corners, const int kkcl,
       std::cerr << "Face " << i + 1 << " read error" << std::endl;
       exit(1);
     }
-    is >> corners.mask[i] >> corners.comm_type[i] >> p[i] >> h_z(i) >> std::ws;
-    --p[i];
+    is >> corners.mask[i] >> corners.comm_type[i] >> h_p(i) >> h_z(i) >>
+        std::ws;
+    --h_p(i);
     --h_z(i);
   }
+  Kokkos::deep_copy(p, h_p);
   Kokkos::deep_copy(z, h_z);
   expect_line(is, "Ghost Corners");
   skip_line(is);

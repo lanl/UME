@@ -41,7 +41,9 @@ namespace Ume::Test {
 //! Whether `name` is stored as INTA_T rather than INTV_T
 /*! Keep this in step with the Types::INTA entries registered in the entity
     constructors (see SOA_Idx_Corners.cc). */
-inline bool is_array_map(std::string_view const name) { return name == "m:c>z"; }
+inline bool is_array_map(std::string_view const name) {
+  return name == "m:c>z" || name == "m:c>p";
+}
 
 //! Overwrite the index map `name` with `values`
 inline void set_index_map(Ume::Datastore &ds, char const *const name,
