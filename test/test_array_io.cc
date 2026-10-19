@@ -1,0 +1,237 @@
+/*
+  Copyright (c) 2023, Triad National Security, LLC. All rights reserved.
+
+  This is open source software; you can redistribute it and/or modify it under
+  the terms of the BSD-3 License. If software is modified to produce derivative
+  works, such modified software should be clearly marked, so as not to confuse
+  it with the version available from LANL. Full text of the BSD-3 License can be
+  found in the LICENSE.md file, and the full assertion of copyright in the
+  NOTICE.md file.
+*/
+
+/*!
+  \file test_array_io.cc
+
+  Tests for the binary I/O and comparison of Datastore-resident managed
+  Rank-1 arrays (INTA_T and friends). These live with the GPU tests because
+  they require an initialized Kokkos.
+*/
+
+#include "Ume/DS_Types.hh"
+#include "Ume/Datastore.hh"
+#include "Ume/SOA_Idx_Mesh.hh"
+#include "Ume/array_types.hh"
+#include "Ume/mem_exec_spaces.hh"
+#include "Ume/utils.hh"
+#include <catch2/catch_test_macros.hpp>
+#include <sstream>
+
+using INTA_T = Ume::DS_Types::INTA_T;
+using INTV_T = Ume::DS_Types::INTV_T;
+using Types = Ume::DS_Types::Types;
+
+namespace {
+
+//! Fill a managed Rank-1 int view with f(i), via a host mirror
+void fill_seq(INTA_T &v, int const n, int const stride = 3) {
+  Kokkos::realloc(v, n);
+  auto h = Kokkos::create_mirror_view(HostSpace{}, v);
+  for (int i = 0; i < n; ++i)
+    h(i) = i * stride;
+  Kokkos::deep_copy(v, h);
+}
+
+} // namespace
+
+TEST_CASE("array round-trip", "[IO][INTA_T]") {
+  int const n = 213;
+  INTA_T data_out("data_out", 0), data_in("data_in", 0);
+  fill_seq(data_out, n);
+
+  std::stringstream iobuf;
+  Ume::write_bin(iobuf, data_out);
+  Ume::read_bin(iobuf, data_in);
+
+  REQUIRE(data_in.extent(0) == static_cast<size_t>(n));
+  REQUIRE(Ume::array_equal(data_out, data_in));
+}
+
+TEST_CASE("empty array round-trip", "[IO][INTA_T]") {
+  INTA_T data_out("data_out", 0), data_in("data_in", 7);
+  std::stringstream iobuf;
+  Ume::write_bin(iobuf, data_out);
+  Ume::read_bin(iobuf, data_in);
+  REQUIRE(data_in.extent(0) == 0);
+}
+
+/*! The whole point of matching the std::vector on-disk format is that a field
+    can be migrated from INTV to INTA (as m:c>z was) without invalidating
+    existing Ume binary files. */
+TEST_CASE("array reads a vector-written field", "[IO][INTA_T]") {
+  int const n = 97;
+  INTV_T vec_out;
+  for (int i = 0; i < n; ++i)
+    vec_out.emplace_back(i * 3);
+
+  std::stringstream iobuf;
+  Ume::write_bin(iobuf, vec_out); // written by the old INTV_T code path
+  INTA_T arr_in("arr_in", 0);
+  Ume::read_bin(iobuf, arr_in); // read by the new INTA_T code path
+
+  REQUIRE(arr_in.extent(0) == static_cast<size_t>(n));
+  auto const h = Ume::host_mirror_of(arr_in);
+  for (int i = 0; i < n; ++i)
+    REQUIRE(h(i) == i * 3);
+}
+
+TEST_CASE("vector reads an array-written field", "[IO][INTA_T]") {
+  int const n = 97;
+  INTA_T arr_out("arr_out", 0);
+  fill_seq(arr_out, n);
+
+  std::stringstream iobuf;
+  Ume::write_bin(iobuf, arr_out);
+  INTV_T vec_in;
+  Ume::read_bin(iobuf, vec_in);
+
+  REQUIRE(vec_in.size() == static_cast<size_t>(n));
+  for (int i = 0; i < n; ++i)
+    REQUIRE(vec_in[i] == i * 3);
+}
+
+/*! Kokkos::View::operator== compares allocation handles, so array_equal has to
+    do an element-wise comparison for the mesh operator== to mean anything. */
+TEST_CASE("array_equal compares contents, not handles", "[IO][INTA_T]") {
+  INTA_T a("a", 0), b("b", 0);
+  fill_seq(a, 16);
+  fill_seq(b, 16);
+
+  REQUIRE(a.data() != b.data()); // genuinely distinct allocations
+  REQUIRE(Ume::array_equal(a, b));
+  REQUIRE(Ume::array_equal(a, a));
+
+  // A single differing element must be detected
+  auto hb = Kokkos::create_mirror_view(HostSpace{}, b);
+  Kokkos::deep_copy(hb, b);
+  hb(9) += 1;
+  Kokkos::deep_copy(b, hb);
+  REQUIRE_FALSE(Ume::array_equal(a, b));
+
+  // Differing extents are unequal, not a crash
+  INTA_T c("c", 0);
+  fill_seq(c, 15);
+  REQUIRE_FALSE(Ume::array_equal(a, c));
+}
+
+/*! caccess_inta on an INTA entry must hand back the array rather than throwing
+    bad_variant_access, and must alias the stored view. */
+TEST_CASE("datastore INTA access", "[Datastore][INTA_T]") {
+  auto root = Ume::Datastore::create_root();
+  root->insert("arr", std::make_unique<Ume::DS_Entry>(Types::INTA));
+
+  auto &w = root->access_inta("arr");
+  fill_seq(w, 32);
+
+  auto const &r = root->caccess_inta("arr");
+  REQUIRE(r.extent(0) == 32);
+  REQUIRE(r.data() == w.data()); // same allocation, not a copy
+
+  auto const h = Ume::host_mirror_of(r);
+  REQUIRE(h(5) == 15);
+}
+
+/*! array_resize must preserve the overlapping elements: scale_mesh grows a
+    populated connectivity map and then derives the new half from the old. */
+TEST_CASE("array_resize preserves contents", "[INTA_T]") {
+  INTA_T v("v", 0);
+
+  SECTION("grow from empty") {
+    Ume::array_resize(v, 8);
+    REQUIRE(v.extent(0) == 8);
+  }
+
+  SECTION("grow a populated array") {
+    fill_seq(v, 8);
+    Ume::array_resize(v, 16);
+    REQUIRE(v.extent(0) == 16);
+    auto const h = Ume::host_mirror_of(v);
+    for (int i = 0; i < 8; ++i)
+      REQUIRE(h(i) == i * 3); // original half survived
+  }
+
+  SECTION("shrink a populated array") {
+    fill_seq(v, 8);
+    Ume::array_resize(v, 4);
+    REQUIRE(v.extent(0) == 4);
+    auto const h = Ume::host_mirror_of(v);
+    for (int i = 0; i < 4; ++i)
+      REQUIRE(h(i) == i * 3);
+  }
+
+  SECTION("shrink to empty") {
+    fill_seq(v, 8);
+    Ume::array_resize(v, 0);
+    REQUIRE(v.extent(0) == 0);
+  }
+
+  SECTION("resize to the same extent") {
+    fill_seq(v, 8);
+    Ume::array_resize(v, 8);
+    REQUIRE(v.extent(0) == 8);
+    auto const h = Ume::host_mirror_of(v);
+    REQUIRE(h(7) == 21);
+  }
+}
+
+/*! End-to-end check of the m:c>z migration: Corners::resize/write/read and
+    operator== must all work now that m:c>z is an INTA_T. This is the path
+    txt2bin's write/read verification exercises. */
+TEST_CASE("corners round-trip with INTA m:c>z", "[Mesh][INTA_T]") {
+  int const local = 24, total = 32, ghost = 8;
+
+  Ume::SOA_Idx::Mesh out;
+  out.corners.resize(local, total, ghost);
+
+  /* m:c>z is now device-resident; fill it through a host mirror. */
+  auto &c2z = out.corners.ds().access_inta("m:c>z");
+  REQUIRE(c2z.extent(0) == static_cast<size_t>(total));
+  {
+    auto h = Kokkos::create_mirror_view(HostSpace{}, c2z);
+    for (int c = 0; c < total; ++c)
+      h(c) = (c * 7) % 11;
+    Kokkos::deep_copy(c2z, h);
+  }
+
+  auto &c2p = out.corners.ds().access_intv("m:c>p");
+  for (int c = 0; c < total; ++c)
+    c2p[c] = (c * 5) % 13;
+
+  for (int c = 0; c < total; ++c) {
+    out.corners.mask[c] = static_cast<short>(c % 3);
+    out.corners.comm_type[c] = c % 4;
+  }
+
+  std::stringstream iobuf;
+  out.corners.write(iobuf);
+
+  Ume::SOA_Idx::Mesh in;
+  in.corners.read(iobuf);
+
+  REQUIRE(in.corners.size() == total);
+  REQUIRE(in.corners.ds().caccess_inta("m:c>z").extent(0) ==
+      static_cast<size_t>(total));
+  REQUIRE(Ume::array_equal(out.corners.ds().caccess_inta("m:c>z"),
+      in.corners.ds().caccess_inta("m:c>z")));
+  REQUIRE(out.corners == in.corners);
+
+  /* A difference in m:c>z alone must make the corners compare unequal --
+     otherwise txt2bin's verification would silently pass on corrupt data. */
+  {
+    auto &in_c2z = in.corners.ds().access_inta("m:c>z");
+    auto h = Kokkos::create_mirror_view(HostSpace{}, in_c2z);
+    Kokkos::deep_copy(h, in_c2z);
+    h(total / 2) += 1;
+    Kokkos::deep_copy(in_c2z, h);
+  }
+  REQUIRE_FALSE(out.corners == in.corners);
+}
