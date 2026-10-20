@@ -47,6 +47,52 @@ Supporting documentation:
 [https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#id7](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#id7)  
 [https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#id8](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#id8)
 
+```
+OS: Fedora Linux 46 (WSL2)
+Kernel: 6.18.54.1-microsoft-standard-WSL2
+ldd (GNU libc) 2.44.9000
+CPU: 13th Gen Intel(R) Core(TM) i9-13950HX
+GPU: NVIDIA RTX 3500 Ada Generation Laptop GPU (12 GB, sm_89)
+Host/MPI compiler: g++ (GCC) 15.3.1, under Kokkos' nvcc_wrapper
+Device compiler: NVIDIA (R) Cuda compiler driver, release 13.2, V13.2.86
+CUDA Runtime (cudart): 13.2.86
+NVIDIA Windows Driver: 597.16 (reports CUDA 13.2 to WSL)
+Kokkos: 5.1.1
+MPI: Intel(R) MPI 2021.18.1 (MPI 4.1)
+```
+Supporting documentation:  
+[https://docs.nvidia.com/cuda/archive/13.2.1/cuda-installation-guide-linux/index.html#id59](https://docs.nvidia.com/cuda/archive/13.2.1/cuda-installation-guide-linux/index.html#id59)  
+[https://docs.nvidia.com/cuda/archive/13.2.1/cuda-installation-guide-linux/index.html#id60](https://docs.nvidia.com/cuda/archive/13.2.1/cuda-installation-guide-linux/index.html#id60)  
+[https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#id7](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#id7)  
+[https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#id8](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#id8)
+
+NOTE: This is a WSL2 stack, where `libcuda.so` is injected by the Windows
+host driver rather than installed in the distribution; `nvidia-smi` reports
+the Windows driver version, and the CUDA version it supports is what has to
+match the toolkit. A host driver older than the toolkit fails every runtime
+call with `cudaErrorInsufficientDriver` while still compiling and linking.
+
+NOTE: Three details of this stack are specific to it:
+
+- Kokkos was built with `nvcc_wrapper` rather than Clang. Both configure
+  and build, but `src/Ume/CMakeLists.txt` passes NVCC-only options when
+  `Kokkos_ENABLE_CUDA` is set, which Clang rejects, so the Kokkos build and
+  the Ume build have to agree on the compiler family.
+- `NVCC_WRAPPER_DEFAULT_COMPILER=/usr/bin/g++-15` is required. The default
+  `g++` is 16.2.1, whose libstdc++ headers NVCC 13.2 cannot parse
+  (`char8_t` and `requires` come back undefined from `<type_traits>`).
+- `-DCMAKE_CXX_FLAGS=-allow-unsupported-compiler` is required. NVCC 13.2
+  rejects g++ newer than 15, and 15.3.1 trips that check even though 15 is
+  nominally supported.
+
+NOTE: `DefaultMemSpace` resolves to `CudaUVMSpace` here, because this Kokkos
+defines `KOKKOS_HAS_SHARED_SPACE` (see `src/Ume/mem_exec_spaces.hh`). The
+Datastore's array fields are therefore host-accessible, and a host mirror of
+one aliases it rather than copying. The discrete-memory path, where those
+mirrors become real device-to-host transfers, is reached by building Kokkos
+with `-DKokkos_ENABLE_IMPL_CUDA_UNIFIED_MEMORY=OFF` and is not covered by
+this entry.
+
 ## aarch64
 
 ```
