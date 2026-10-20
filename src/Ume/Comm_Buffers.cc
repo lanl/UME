@@ -43,12 +43,22 @@ Buffers<T>::Buffers(Neighbors const &neighs) : remotes{neighs.size()} {
   buf.resize(count * entries_per_elem);
 }
 
+/* NOTE: both of these index the field element-wise on the host, so they go
+   through Ume::host_field_of() rather than subscripting the field directly.
+   That is the identity for the std::vector field types; for a view-backed
+   field (DBLA_T) it is a host mirror, which aliases the original where host
+   and device memory are shared and is a real copy otherwise. Subscripting
+   such a field directly would be a host dereference of a device pointer in a
+   build whose DefaultMemSpace is not host-accessible. */
 template <class T> void Buffers<T>::pack(T const &field) {
   const size_t N = num_entries();
   base_type *buf = get_buf();
   size_t const *map = buf2ent();
+  /* decltype(auto), not auto: for the std::vector field types host_field_of()
+     returns a reference to the field itself, and `auto` would copy it. */
+  decltype(auto) h_field = Ume::host_field_of(field);
   for (size_t i = 0; i < N; ++i) {
-    buf = Comm::pack(field[map[i]], buf);
+    buf = Comm::pack(h_field[map[i]], buf);
   }
 }
 
@@ -56,20 +66,23 @@ template <class T> void Buffers<T>::unpack(T &field, Op op) {
   const size_t N = num_entries();
   base_type const *buf = get_buf();
   size_t const *map = buf2ent();
+  /* Written through below, so the result has to be pushed back into `field`
+     at the end for the field types where it does not alias it. */
+  decltype(auto) h_field = Ume::host_field_of(field);
 
   switch (op) {
   case Op::MAX: {
     typename T::value_type val;
     for (size_t i = 0; i < N; ++i) {
       buf = Comm::unpack(buf, val);
-      field[map[i]] = std::max(field[map[i]], val);
+      h_field[map[i]] = std::max(h_field[map[i]], val);
     }
   } break;
   case Op::MIN: {
     typename T::value_type val;
     for (size_t i = 0; i < N; ++i) {
       buf = Comm::unpack(buf, val);
-      field[map[i]] = std::min(field[map[i]], val);
+      h_field[map[i]] = std::min(h_field[map[i]], val);
     }
   } break;
   case Op::OVERWRITE: {
@@ -77,20 +90,23 @@ template <class T> void Buffers<T>::unpack(T &field, Op op) {
        Mesh::read refuses a mesh whose copies are listed twice, once, rather
        than every unpack checking its map. */
     for (size_t i = 0; i < N; ++i)
-      buf = Comm::unpack(buf, field[map[i]]);
+      buf = Comm::unpack(buf, h_field[map[i]]);
   } break;
   case Op::SUM: {
     typename T::value_type val;
     for (size_t i = 0; i < N; ++i) {
       buf = Comm::unpack(buf, val);
-      field[map[i]] += val;
+      h_field[map[i]] += val;
     }
   } break;
   }
+
+  Ume::host_field_writeback(field, h_field);
 }
 
 template class Buffers<DS_Types::INTV_T>;
 template class Buffers<DS_Types::DBLV_T>;
+template class Buffers<DS_Types::DBLA_T>;
 template class Buffers<DS_Types::VEC3V_T>;
 
 } // namespace Comm

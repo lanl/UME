@@ -42,6 +42,10 @@ public:
       Buffers<DS_Types::DBLV_T> &recvs) override {
     deliver(sends, recvs);
   }
+  void exchange(Buffers<DS_Types::DBLA_T> const &sends,
+      Buffers<DS_Types::DBLA_T> &recvs) override {
+    deliver(sends, recvs);
+  }
   void exchange(Buffers<DS_Types::VEC3V_T> const &sends,
       Buffers<DS_Types::VEC3V_T> &recvs) override {
     deliver(sends, recvs);
@@ -66,6 +70,8 @@ public:
       Buffers<DS_Types::INTV_T> & /*recvs*/) override {}
   void exchange(Buffers<DS_Types::DBLV_T> const & /*sends*/,
       Buffers<DS_Types::DBLV_T> & /*recvs*/) override {}
+  void exchange(Buffers<DS_Types::DBLA_T> const & /*sends*/,
+      Buffers<DS_Types::DBLA_T> & /*recvs*/) override {}
   void exchange(Buffers<DS_Types::VEC3V_T> const & /*sends*/,
       Buffers<DS_Types::VEC3V_T> & /*recvs*/) override {}
   int stop() override { return 0; }
@@ -101,31 +107,58 @@ public:
   int stop() override { return 0; }
 };
 
-// Every transport implements all three exchanges; none has a default.
-static_assert(
-    std::is_abstract_v<Exchanges_For<DS_Types::DBLV_T, DS_Types::VEC3V_T>>);
-static_assert(
-    std::is_abstract_v<Exchanges_For<DS_Types::INTV_T, DS_Types::VEC3V_T>>);
-static_assert(
-    std::is_abstract_v<Exchanges_For<DS_Types::INTV_T, DS_Types::DBLV_T>>);
+// Every transport implements all four exchanges; none has a default.
+static_assert(std::is_abstract_v<Exchanges_For<DS_Types::DBLV_T,
+        DS_Types::DBLA_T, DS_Types::VEC3V_T>>);
+static_assert(std::is_abstract_v<Exchanges_For<DS_Types::INTV_T,
+        DS_Types::DBLA_T, DS_Types::VEC3V_T>>);
+static_assert(std::is_abstract_v<Exchanges_For<DS_Types::INTV_T,
+        DS_Types::DBLV_T, DS_Types::VEC3V_T>>);
+static_assert(std::is_abstract_v<Exchanges_For<DS_Types::INTV_T,
+        DS_Types::DBLV_T, DS_Types::DBLA_T>>);
 /* Positive control: each transport above differs from this one only by the
    field type it leaves out. */
-static_assert(!std::is_abstract_v<
-    Exchanges_For<DS_Types::INTV_T, DS_Types::DBLV_T, DS_Types::VEC3V_T>>);
+static_assert(!std::is_abstract_v<Exchanges_For<DS_Types::INTV_T,
+    DS_Types::DBLV_T, DS_Types::DBLA_T, DS_Types::VEC3V_T>>);
 
 enum class Kind { gather, scatter, gathscat };
 constexpr std::array kinds{Kind::gather, Kind::scatter, Kind::gathscat};
 constexpr std::array<std::string_view, 3> kind_names{
     "gather", "scatter", "gathscat"};
 
+//! A field of `n` elements, default-initialized
+/*! A Kokkos view takes a label as well as an extent, and cannot be sized by
+    the single-argument std::vector spelling. */
+template <class Field> Field sized(std::size_t const n) {
+  if constexpr (Ume::Rank1View<Field>)
+    return Field("field", n);
+  else
+    return Field(n);
+}
+
 //! A field whose elements are 1, 2, ..., n, so no element is zero
 template <class Field> Field numbered(std::size_t const n) {
   using Elem = typename Field::value_type;
   using Base = typename DS_Type_Info<Field>::base_type;
-  Field field(n);
+  Field field = sized<Field>(n);
+  /* Written element-wise on the host; for a view this goes through a mirror,
+     which may be a distinct allocation. */
+  decltype(auto) h_field = Ume::host_field_of(field);
   for (std::size_t i = 0; i < n; ++i)
-    field[i] = Elem(static_cast<Base>(i + 1));
+    h_field[i] = Elem(static_cast<Base>(i + 1));
+  Ume::host_field_writeback(field, h_field);
   return field;
+}
+
+//! Element-wise equality, for a field of any Datastore type
+/*! NOTE: Kokkos::View::operator== compares allocation handles rather than
+    contents, so the view-backed field types need array_equal. Comparing them
+    with == would make every check below pass unconditionally. */
+template <class Field> bool fields_equal(Field const &a, Field const &b) {
+  if constexpr (Ume::Rank1View<Field>)
+    return Ume::array_equal(a, b);
+  else
+    return a == b;
 }
 
 /*! Run `kind` through `comm` on a four-element entity whose element 3 is a
@@ -158,7 +191,8 @@ template <class Field> Field communicate(Transport &comm, Kind const kind) {
 
 TEMPLATE_TEST_CASE("entity comm: a transport that does not exchange leaves "
                    "the field alone",
-    "[comm]", DS_Types::INTV_T, DS_Types::DBLV_T, DS_Types::VEC3V_T) {
+    "[comm]", DS_Types::INTV_T, DS_Types::DBLV_T, DS_Types::DBLA_T,
+    DS_Types::VEC3V_T) {
   using Field = TestType;
   /* Dummy_Transport's exchange is a no-op, so a scatter used to unpack a
      zero-filled receive buffer over every copy, and a gather the same over
@@ -169,9 +203,9 @@ TEMPLATE_TEST_CASE("entity comm: a transport that does not exchange leaves "
 
   for (std::size_t k = 0; k < kinds.size(); ++k) {
     CAPTURE(kind_names[k]);
-    CHECK(communicate<Field>(dummy, kinds[k]) == original);
+    CHECK(fields_equal(communicate<Field>(dummy, kinds[k]), original));
     /* Positive control: a transport that does exchange moves a value between
        elements 0 and 3, so the same call must change the field. */
-    CHECK_FALSE(communicate<Field>(loopback, kinds[k]) == original);
+    CHECK_FALSE(fields_equal(communicate<Field>(loopback, kinds[k]), original));
   }
 }

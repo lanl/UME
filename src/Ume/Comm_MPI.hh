@@ -35,6 +35,8 @@ public:
       Buffers<DS_Types::INTV_T> &recvs) override;
   void exchange(Buffers<DS_Types::DBLV_T> const &sends,
       Buffers<DS_Types::DBLV_T> &recvs) override;
+  void exchange(Buffers<DS_Types::DBLA_T> const &sends,
+      Buffers<DS_Types::DBLA_T> &recvs) override;
   void exchange(Buffers<DS_Types::VEC3V_T> const &sends,
       Buffers<DS_Types::VEC3V_T> &recvs) override;
   bool does_exchanges() const override { return true; }

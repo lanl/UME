@@ -142,6 +142,41 @@ template <Rank1View V> inline auto host_mirror_of(V const &v) {
   return Kokkos::create_mirror_view_and_copy(HostSpace{}, v);
 }
 
+//! Return a host-accessible, readable form of a field of any Datastore type
+/*! The identity for the std::vector-backed field types, and host_mirror_of()
+    for a Rank-1 view. Used by code that must index a field element-wise on the
+    host and is generic over the field type, such as Comm::Buffers<T>.
+
+    NOTE: for a view this returns a mirror *by value*, which aliases the
+    original where host and device memory are shared (as under CudaUVMSpace)
+    and is a distinct copy otherwise. Callers that write through the result
+    therefore have to copy it back; see host_field_writeback(). */
+template <typename F> decltype(auto) host_field_of(F const &field) {
+  if constexpr (Rank1View<F>)
+    return host_mirror_of(field);
+  else
+    return (field);
+}
+
+//! Non-const counterpart of host_field_of(), for fields that are written
+template <typename F> decltype(auto) host_field_of(F &field) {
+  if constexpr (Rank1View<F>)
+    return host_mirror_of(field);
+  else
+    return (field);
+}
+
+//! Copy a host field returned by host_field_of() back into a view field
+/*! A no-op for the std::vector types, which host_field_of() aliases, and
+    where `host` aliases `field` the deep_copy is itself a no-op. */
+template <typename F, typename H>
+void host_field_writeback(F &field, H const &host) {
+  if constexpr (Rank1View<F>)
+    Kokkos::deep_copy(field, host);
+  else
+    (void)host;
+}
+
 //! Resize a Rank-1 view, preserving the overlapping elements
 /*! Equivalent to Kokkos::resize(), but avoids the loop-bound underflow that
     Kokkos::resize() hits when either the old or new extent is zero.

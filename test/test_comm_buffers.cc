@@ -22,6 +22,7 @@
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 using namespace Ume;
@@ -62,6 +63,47 @@ TEMPLATE_TEST_CASE("comm buffers: pack then unpack is the identity", "[comm]",
     CHECK(field[i] == original[i]);
 }
 
+/*! The same round-trip for a view-backed field. This is a separate case rather
+    than another type in the template above, because that body relies on
+    std::vector semantics that a Kokkos view does not share: `Field const
+    original = field` would copy the allocation handle rather than the
+    contents, so every comparison against `original` would read the scribbled
+    field and pass no matter what pack/unpack did. */
+TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
+    "[comm][DBLA_T]") {
+  using Field = DS_Types::DBLA_T;
+  Field field("field", 8);
+  Field original("original", 8);
+  {
+    auto h = Kokkos::create_mirror_view(HostSpace{}, field);
+    for (std::size_t i = 0; i < h.extent(0); ++i)
+      h(i) = static_cast<double>(i + 1);
+    Kokkos::deep_copy(field, h);
+  }
+  Kokkos::deep_copy(original, field);
+  REQUIRE(Ume::array_equal(field, original));
+
+  Buffers<Field> bufs{two_remotes()};
+  REQUIRE(bufs.num_entries() == 5);
+  bufs.pack(field);
+
+  /* Scribble over the field so the unpack has to put the values back rather
+     than merely leave them alone. */
+  Kokkos::deep_copy(field, 0.0);
+  // Positive control: the scribble must flip the comparison checked below.
+  REQUIRE_FALSE(Ume::array_equal(field, original));
+
+  bufs.unpack(field, Op::OVERWRITE);
+
+  /* Only the exchanged entities come back; the rest stay zero. */
+  auto const h_field = Ume::host_mirror_of(field);
+  auto const h_original = Ume::host_mirror_of(original);
+  for (std::size_t i : {0u, 2u, 4u, 1u, 5u})
+    CHECK(h_field(i) == h_original(i));
+  for (std::size_t i : {3u, 6u, 7u})
+    CHECK(h_field(i) == 0.0);
+}
+
 TEST_CASE(
     "comm buffers: every component of a Vec3 gets its own slot", "[comm]") {
   /* `pack` has to advance the buffer cursor by the whole element.  When it did
@@ -84,30 +126,56 @@ TEST_CASE(
 #ifdef HAVE_MPI
 namespace {
 
+/*! A field of 8 elements, numbered 1..8, and a zeroed one of the same size.
+    The view-backed field types need a label and are filled through a host
+    mirror, so they cannot share the std::vector spelling. */
+template <class Field> std::pair<Field, Field> numbered_and_zeroed() {
+  using Elem = typename Field::value_type;
+  using Base = typename DS_Type_Info<Field>::base_type;
+  constexpr std::size_t n = 8;
+
+  if constexpr (Ume::Rank1View<Field>) {
+    Field field("field", n);
+    auto h = Kokkos::create_mirror_view(HostSpace{}, field);
+    for (std::size_t i = 0; i < n; ++i)
+      h(i) = Elem(static_cast<Base>(i + 1));
+    Kokkos::deep_copy(field, h);
+    return {field, Field("received", n)};
+  } else {
+    Field field(n);
+    for (std::size_t i = 0; i < n; ++i)
+      field[i] = Elem(static_cast<Base>(i + 1));
+    return {field, Field(n, Elem(0))};
+  }
+}
+
+//! Read element `e` of a field of any Datastore type, on the host
+template <class Field>
+auto element(Field const &field, int const e) -> typename Field::value_type {
+  if constexpr (Ume::Rank1View<Field>)
+    return Ume::host_mirror_of(field)(e);
+  else
+    return field[e];
+}
+
 //! Exchange `neighs` with this rank and check the receives match the sends
 template <class Field>
 void check_exchange_with_self(Comm::MPI &comm, Neighbors const &neighs) {
-  using Elem = typename Field::value_type;
-
-  Field field(8);
-  for (std::size_t i = 0; i < field.size(); ++i)
-    field[i] =
-        Elem(static_cast<typename DS_Type_Info<Field>::base_type>(i + 1));
+  auto [field, received] = numbered_and_zeroed<Field>();
 
   Buffers<Field> sends{neighs};
   Buffers<Field> recvs{neighs};
   sends.pack(field);
   comm.exchange(sends, recvs);
 
-  Field received(field.size(), Elem(0));
   for (auto const &n : neighs)
     for (int const e : n.elements)
       // Positive control: only the unpack can make these equal.
-      CHECK_FALSE(received[e] == field[e]);
+      CHECK_FALSE(element(received, e) == element(field, e));
   recvs.unpack(received, Op::OVERWRITE);
   for (auto const &n : neighs)
     for (int const e : n.elements)
-      CHECK(received[e] == field[e]);
+      CHECK(element(received, e) == element(field, e));
 }
 
 } // namespace
@@ -129,6 +197,7 @@ TEST_CASE("comm MPI: exchange with empty remotes and map virtual ranks",
       {Neighbors{{me, {1, 3}}, {me, {}}}, Neighbors{{me, {}}}}) {
     check_exchange_with_self<DS_Types::INTV_T>(comm, neighs);
     check_exchange_with_self<DS_Types::DBLV_T>(comm, neighs);
+    check_exchange_with_self<DS_Types::DBLA_T>(comm, neighs);
     check_exchange_with_self<DS_Types::VEC3V_T>(comm, neighs);
   }
 

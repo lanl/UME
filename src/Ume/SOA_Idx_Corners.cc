@@ -67,14 +67,20 @@ bool Corners::VAR_corner_vol::init_() const {
   auto const &s2c2{caccess_intv("m:s>c2")};
   auto const &side_vol{caccess_dblv("side_vol")};
   auto const &smask{sides().mask};
-  auto &corner_vol = mydata_dblv();
-  corner_vol.assign(cll, 0.0);
+  auto &corner_vol = mydata_dbla();
+  /* A view has no assign(); realloc rather than array_resize because every
+     element is about to be accumulated into from zero. Kokkos::realloc
+     zero-initializes, which is the `0.0` the vector spelling assigned. */
+  Kokkos::realloc(corner_vol, cll);
 
   Kokkos::View<const int *, HostSpace> h_s2c1(s2c1.data(), s2c1.size());
   Kokkos::View<const int *, HostSpace> h_s2c2(s2c2.data(), s2c2.size());
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
-  Kokkos::View<double *, HostSpace> h_corner_vol(
-      corner_vol.data(), corner_vol.size());
+  /* This kernel runs on the host, so accumulate into a host mirror and push it
+     back. The mirror aliases corner_vol where host and device memory are
+     shared, in which case the deep_copy below is a no-op. */
+  auto h_corner_vol = Kokkos::create_mirror_view(HostSpace{}, corner_vol);
+  Kokkos::deep_copy(h_corner_vol, 0.0);
   Kokkos::View<const double *, HostSpace> h_side_vol(
       side_vol.data(), side_vol.size());
 
@@ -86,6 +92,8 @@ bool Corners::VAR_corner_vol::init_() const {
           ume_atomic_add(&h_corner_vol(h_s2c2(s)), hsv);
         }
       });
+
+  Kokkos::deep_copy(corner_vol, h_corner_vol);
 
   corners().scatter(corner_vol);
   VAR_INIT_EPILOGUE;

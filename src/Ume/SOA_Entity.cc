@@ -177,6 +177,12 @@ template void Entity::scatter<DS_Types::DBLV_T>(DS_Types::DBLV_T &field);
 template void Entity::gathscat<DS_Types::DBLV_T>(
     Comm::Op const op, DS_Types::DBLV_T &field);
 
+template void Entity::gather<DS_Types::DBLA_T>(
+    Comm::Op const op, DS_Types::DBLA_T &field);
+template void Entity::scatter<DS_Types::DBLA_T>(DS_Types::DBLA_T &field);
+template void Entity::gathscat<DS_Types::DBLA_T>(
+    Comm::Op const op, DS_Types::DBLA_T &field);
+
 template void Entity::gather<DS_Types::VEC3V_T>(
     Comm::Op const op, DS_Types::VEC3V_T &field);
 template void Entity::scatter<DS_Types::VEC3V_T>(DS_Types::VEC3V_T &field);

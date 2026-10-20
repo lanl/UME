@@ -41,7 +41,7 @@ public:
   //! Corner field variable: corner volume
   class VAR_corner_vol : public Entity_Field<Corners> {
   public:
-    explicit VAR_corner_vol(Corners &c) : Entity_Field(Types::DBLV, c) {}
+    explicit VAR_corner_vol(Corners &c) : Entity_Field(Types::DBLA, c) {}
 
   protected:
     bool init_() const override;

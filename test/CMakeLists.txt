@@ -10,6 +10,11 @@ endif()
 
 # UME standard tests
 
+# custom_main.cc, not Catch2WithMain: the Datastore holds Kokkos views now, so
+# the comm tests allocate one and Kokkos has to be up. Without it, constructing
+# a view aborts with "is being constructed before initialize() has been
+# called". Ume::initialize does not touch MPI -- Comm::MPI still does its own
+# MPI_Init -- so the MPI cases below are unaffected.
 add_executable(ume_tests
   test_comm_buffers.cc
   test_datastore.cc
@@ -17,10 +22,11 @@ add_executable(ume_tests
   test_io.cc
   test_utils.cc
   test_vecn.cc
+  custom_main.cc
 )
 
 target_link_libraries(ume_tests PRIVATE
-  Ume Catch2::Catch2WithMain)
+  Ume Catch2::Catch2)
 
 # HAVE_MPI, among others: test_comm_buffers.cc exchanges through Comm::MPI when
 # the library was built with it.
