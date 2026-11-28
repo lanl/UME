@@ -98,9 +98,29 @@ public:
   //! Assign every zone with `mask >= 1` to a part in `[0, opt.nparts)`
   /*! `z2r` is resized to `mesh.zones.size()` and every entry written: -1 for
       zones that are not real, a part number for the rest.  Throws
-      `std::invalid_argument` if `opt.nparts < 1`. */
-  virtual void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const = 0;
+      `std::invalid_argument` if `opt.nparts < 1`.
+
+      The two degenerate part counts are answered here, the same way for
+      every method, and never reach the method itself: with one part every
+      real zone goes to part 0, and when there are no more real zones than
+      parts the i'th real zone in ascending zone index goes to part i, so the
+      low parts hold one zone each and the rest stay empty.  That is the
+      answer `split_sorted` gives the same shortage, and it is settled once
+      here because the libraries decline both counts -- METIS and Mt-KaHyPar
+      take neither k = 1 nor k > n -- and a method that pre-empted them on
+      its own would be one more place for the answers to drift apart. */
+  void assign(
+      SOA_Idx::Mesh const &mesh, Options const &opt, Zone_Map &z2r) const;
+
+protected:
+  //! Place the real zones `real` into the parts `[0, opt.nparts)`
+  /*! The method proper.  `assign()` calls it only once the degenerate counts
+      are out of the way, so a method may rely on `opt.nparts >= 2` and on
+      `real` -- the real zones, ascending -- holding more zones than that.
+      `z2r` arrives already sized and filled with -1, so a method writes only
+      the zones in `real`. */
+  virtual void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &real, Zone_Map &z2r) const = 0;
 };
 
 //! One entry in the compile-time table of partitioning methods

@@ -317,9 +317,8 @@ public:
   char const *name() const override { return name_; }
   char const *describe() const override { return describe_; }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
-    std::vector<int> const v = begin_assign(mesh, opt, z2r);
+  void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &v, Zone_Map &z2r) const override {
     auto const &zcoord = zone_centroids(mesh);
     std::vector<int> const wgt = zone_weights(mesh, opt);
 
@@ -403,9 +402,8 @@ public:
   char const *name() const override { return name_; }
   char const *describe() const override { return describe_; }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
-    std::vector<int> const v = begin_assign(mesh, opt, z2r);
+  void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &v, Zone_Map &z2r) const override {
     auto const &zcoord = zone_centroids(mesh);
     std::vector<int> const wgt = zone_weights(mesh, opt);
 
@@ -503,9 +501,8 @@ public:
   char const *name() const override { return name_; }
   char const *describe() const override { return describe_; }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
-    std::vector<int> const v = begin_assign(mesh, opt, z2r);
+  void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &v, Zone_Map &z2r) const override {
     auto const &zcoord = zone_centroids(mesh);
     std::vector<int> const wgt = zone_weights(mesh, opt);
 
@@ -542,9 +539,8 @@ public:
   char const *name() const override { return name_; }
   char const *describe() const override { return describe_; }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
-    std::vector<int> const v = begin_assign(mesh, opt, z2r);
+  void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &v, Zone_Map &z2r) const override {
     auto const &zcoord = zone_centroids(mesh);
     std::vector<int> const wgt = zone_weights(mesh, opt);
 

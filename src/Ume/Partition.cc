@@ -133,12 +133,26 @@ void split_sorted(std::span<int const> v, std::span<double const> key,
   }
 }
 
-std::vector<int> begin_assign(
-    SOA_Idx::Mesh const &mesh, Options const &opt, Zone_Map &z2r) {
+void Partitioner::assign(
+    SOA_Idx::Mesh const &mesh, Options const &opt, Zone_Map &z2r) const {
   if (opt.nparts < 1)
     throw std::invalid_argument("Partitioner: nparts must be positive");
   z2r.assign(static_cast<std::size_t>(mesh.zones.size()), -1);
-  return real_zones(mesh);
+  std::vector<int> const real = real_zones(mesh);
+
+  /* The degenerate counts, settled here so that no method has to remember
+     them: everything to part 0 when there is one part, and one zone per part
+     from part 0 up when the zones run out first.  Which is what `split_sorted`
+     does with the same shortage, and what the libraries refuse to do at
+     all -- so the methods below only ever see a count they can honor. */
+  if (opt.nparts == 1 || real.size() <= static_cast<std::size_t>(opt.nparts)) {
+    int p = 0;
+    for (int const z : real)
+      z2r[static_cast<std::size_t>(z)] = std::min(p++, opt.nparts - 1);
+    return;
+  }
+
+  do_assign(mesh, opt, real, z2r);
 }
 
 namespace {
@@ -151,9 +165,8 @@ public:
     return "contiguous ranges of the input zone numbering";
   }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
-    std::vector<int> const v = begin_assign(mesh, opt, z2r);
+  void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &v, Zone_Map &z2r) const override {
     std::vector<int> const wgt = zone_weights(mesh, opt);
     std::vector<double> key(static_cast<std::size_t>(mesh.zones.size()), 0.0);
     for (int const z : v)
@@ -170,8 +183,8 @@ public:
     return "the i'th real zone to part i % nparts";
   }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
+  void do_assign(SOA_Idx::Mesh const &, Options const &opt,
+      std::vector<int> const &v, Zone_Map &z2r) const override {
     /* Dealt over the *real* zones rather than over the raw zone index, so that
        a mesh whose boundary zones are interleaved with its real ones -- or, as
        `gen_brick` does it, appended after them -- deals the same way.  A raw
@@ -181,7 +194,6 @@ public:
        exists to be the worst case, and dealing by count is the thing that
        makes almost every face a cut face and the communication graph
        complete.  It is the method the layout machinery is hardest on. */
-    std::vector<int> const v = begin_assign(mesh, opt, z2r);
     int p = 0;
     for (int const z : v) {
       z2r[static_cast<std::size_t>(z)] = p;
@@ -199,9 +211,9 @@ public:
     return "a shuffle of the zones determined by the seed";
   }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
-    std::vector<int> v = begin_assign(mesh, opt, z2r);
+  void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &real, Zone_Map &z2r) const override {
+    std::vector<int> v = real;
     std::vector<int> const wgt = zone_weights(mesh, opt);
 
     /* Fisher-Yates, which is a bijection onto the permutations however the

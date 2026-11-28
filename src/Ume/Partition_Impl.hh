@@ -27,6 +27,11 @@
   name it does not implement, so `make()` is a walk down the list rather than
   a table that has to agree with itself.
 
+  A method overrides `Partitioner::do_assign()`, not `assign()`: the public
+  entry point validates the options, prepares `z2r` and answers the degenerate
+  part counts itself, so a method never has to pre-empt its library's refusal
+  of one part or of more parts than zones.
+
   This header is deliberately not installed: nothing outside `libume` should
   be constructing a `Partitioner` except through `make()`.
 */
@@ -41,14 +46,6 @@
 
 namespace Ume {
 namespace Part {
-
-//! Prepare `z2r` for `assign()`, and return the zones a method may place
-/*! Every `Partitioner::assign()` opens with this: it rejects a nonsensical
-    part count, fills `z2r` with -1 so that a method only has to write the
-    zones it actually places, and hands back the real zones in ascending index
-    order.  Throws `std::invalid_argument` if `opt.nparts < 1`. */
-std::vector<int> begin_assign(
-    SOA_Idx::Mesh const &mesh, Options const &opt, Zone_Map &z2r);
 
 /*! @name The method factories, one per implementation file
 

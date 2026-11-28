@@ -97,27 +97,14 @@ public:
   char const *name() const override { return name_; }
   char const *describe() const override { return describe_; }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
-    begin_assign(mesh, opt, z2r);
-    Zone_Graph const g = build_zone_graph(mesh, opt);
-    if (g.nverts == 0)
-      return;
-
-    auto place = [&g, &z2r](int v, int part) {
-      z2r[static_cast<std::size_t>(g.v2z[static_cast<std::size_t>(v)])] = part;
-    };
-
+  void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &, Zone_Map &z2r) const override {
     /* METIS declines both degenerate part counts -- one part, and more parts
-       than there are vertices to fill them -- and each has exactly one
-       sensible answer anyway: everything in part 0, and one vertex per part
-       from part 0 up, which is what `split_sorted` and `bfs` do with the same
-       shortage. */
-    if (opt.nparts == 1 || g.nverts <= opt.nparts) {
-      for (int v = 0; v < g.nverts; ++v)
-        place(v, std::min(v, opt.nparts - 1));
-      return;
-    }
+       than there are vertices to fill them -- and `assign()` has answered
+       both before this is reached, so every count that arrives here is one
+       METIS will take.  The graph's vertices are the real zones in ascending
+       order, so `g.v2z` is the list `assign()` passed. */
+    Zone_Graph const g = build_zone_graph(mesh, opt);
 
     /* METIS divides by the total weight of each constraint, so a zero weight
        anywhere is a division by zero rather than a free vertex: hence the
@@ -160,7 +147,8 @@ public:
           ": METIS failed with status " + std::to_string(rc));
 
     for (int v = 0; v < g.nverts; ++v)
-      place(v, static_cast<int>(part[static_cast<std::size_t>(v)]));
+      z2r[static_cast<std::size_t>(g.v2z[static_cast<std::size_t>(v)])] =
+          static_cast<int>(part[static_cast<std::size_t>(v)]);
   }
 
 private:

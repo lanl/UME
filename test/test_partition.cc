@@ -208,6 +208,49 @@ TEST_CASE("partition: every method covers the real zones exactly",
     }
 }
 
+TEST_CASE(
+    "partition: the degenerate part counts have one answer", "[partition]") {
+  /* One part, and no more zones than parts: both are things a user types,
+     METIS and Mt-KaHyPar decline both, and `Partitioner::assign()` answers
+     them before any method is consulted.  So the answer is the same for every
+     method -- the library-backed ones included, whichever of them this build
+     has -- and it is the one the doc comment on `assign()` promises: all to
+     part 0, or the i'th real zone to part i. */
+  Brick::Spec spec;
+  spec.nx = 3;
+  spec.ny = 1;
+  spec.nz = 1;
+  Mesh mesh;
+  brick(spec, mesh);
+  auto const &zmask = mesh.zones.mask;
+  std::vector<int> const real = Part::real_zones(mesh);
+  REQUIRE(real.size() == 3);
+  /* The brick has boundary zones too, or the -1 check below would be empty. */
+  REQUIRE(real.size() < static_cast<std::size_t>(mesh.zones.size()));
+
+  Part::Options opt;
+  Part::Zone_Map z2r;
+  for (std::string const &name : Part::methods())
+    for (int nparts : {1, 3, 4, 7}) {
+      INFO(name << " nparts=" << nparts);
+      opt.nparts = nparts;
+      REQUIRE_NOTHROW(Part::make(name)->assign(mesh, opt, z2r));
+      REQUIRE(z2r.size() == static_cast<std::size_t>(mesh.zones.size()));
+
+      std::vector<int> got;
+      for (int const z : real)
+        got.push_back(z2r[static_cast<std::size_t>(z)]);
+      if (nparts == 1)
+        CHECK(got == std::vector<int>{0, 0, 0});
+      else
+        CHECK(got == std::vector<int>{0, 1, 2});
+
+      for (int z = 0; z < mesh.zones.size(); ++z)
+        if (zmask[z] < 1)
+          CHECK(z2r[static_cast<std::size_t>(z)] == -1);
+    }
+}
+
 TEST_CASE("partition: the split balances the weight it was given",
     "[partition]") {
   Mesh mesh;
@@ -1399,45 +1442,6 @@ TEST_CASE("metis: the objective it is asked for is the one it minimizes",
     CHECK(cost(mesh, "metis-kway-cut", nparts).cut_faces <
         cost(mesh, "metis-kway-vol", nparts).cut_faces);
   }
-}
-
-TEST_CASE("metis: the part counts METIS declines are answered anyway",
-    "[partition]") {
-  /* METIS takes neither a single part nor more parts than it has vertices,
-     and both are things a user types.  Each has one sensible answer, and it
-     has to be the same answer the built-in methods give or the sweep's
-     contracts would hold for some methods and not others. */
-  if (!have_metis())
-    SKIP("this build was configured without METIS");
-
-  Brick::Spec spec;
-  spec.nx = 2;
-  spec.ny = 1;
-  spec.nz = 1;
-  Mesh mesh;
-  brick(spec, mesh);
-  std::vector<int> const real = Part::real_zones(mesh);
-  REQUIRE(real.size() == 2);
-
-  Part::Options opt;
-  Part::Zone_Map z2r;
-  for (char const *method : {"metis-kway-cut", "metis-kway-vol", "metis-rb"})
-    for (int nparts : {1, 2, 3, 5}) {
-      INFO(method << " nparts=" << nparts);
-      opt.nparts = nparts;
-      REQUIRE_NOTHROW(Part::make(method)->assign(mesh, opt, z2r));
-
-      std::vector<int> got;
-      for (int const z : real)
-        got.push_back(z2r[static_cast<std::size_t>(z)]);
-      /* Ascending from part 0 whenever the zones run out, which is what
-         `split_sorted` does with the same shortage; the two zones land in
-         different parts as soon as there are two parts to hold them. */
-      if (nparts == 1)
-        CHECK(got == std::vector<int>{0, 0});
-      else
-        CHECK(got == std::vector<int>{0, 1});
-    }
 }
 
 TEST_CASE("partition: nparts must be positive", "[partition]") {
@@ -2757,42 +2761,6 @@ TEST_CASE("kahypar: only the deterministic preset repeats itself",
   REQUIRE(third.size() == first.size());
   for (std::size_t z = 0; z < third.size(); ++z)
     REQUIRE(third[z] < opt.nparts);
-}
-
-TEST_CASE("kahypar: the part counts it declines are answered anyway",
-    "[partition]") {
-  /* As for METIS: one part and more parts than zones are both things a user
-     types, each has one sensible answer, and it has to be the same answer
-     every other method gives or the sweep's contracts would hold for some
-     methods and not others. */
-  if (!have_kahypar())
-    SKIP("this build was configured without Mt-KaHyPar");
-
-  Brick::Spec spec;
-  spec.nx = 2;
-  spec.ny = 1;
-  spec.nz = 1;
-  Mesh mesh;
-  brick(spec, mesh);
-  std::vector<int> const real = Part::real_zones(mesh);
-  REQUIRE(real.size() == 2);
-
-  Part::Options opt;
-  Part::Zone_Map z2r;
-  for (char const *method : KAHYPAR_METHODS)
-    for (int nparts : {1, 2, 3, 5}) {
-      INFO(method << " nparts=" << nparts);
-      opt.nparts = nparts;
-      REQUIRE_NOTHROW(Part::make(method)->assign(mesh, opt, z2r));
-
-      std::vector<int> got;
-      for (int const z : real)
-        got.push_back(z2r[static_cast<std::size_t>(z)]);
-      if (nparts == 1)
-        CHECK(got == std::vector<int>{0, 0});
-      else
-        CHECK(got == std::vector<int>{0, 1});
-    }
 }
 
 /* -------------------------------- rank order ------------------------------ */

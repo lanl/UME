@@ -499,16 +499,11 @@ public:
   char const *name() const override { return m_->name; }
   char const *describe() const override { return m_->describe; }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
-    begin_assign(mesh, opt, z2r);
+  void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &, Zone_Map &z2r) const override {
+    /* The graph's vertices are the real zones in ascending order, so `g.v2z`
+       is the list `assign()` passed, under the name the graph gives it. */
     Zone_Graph const g = build_zone_graph(mesh, opt);
-    if (g.nverts == 0)
-      return;
-    /* More parts than there are zones to fill them: the low parts get the
-       zones and the rest stay empty, which is what `split_sorted` does with
-       the same shortage. */
-    int const np = std::min(opt.nparts, g.nverts);
 
     auto const nvs = static_cast<std::size_t>(g.nverts);
     Carve_Scratch s;
@@ -530,7 +525,7 @@ public:
     std::vector<int> all(nvs);
     std::iota(all.begin(), all.end(), 0);
     std::vector<int> part(nvs, -1);
-    carve(g, all, 0, np, 0, np, total, s, part);
+    carve(g, all, 0, opt.nparts, 0, opt.nparts, total, s, part);
 
     for (int v = 0; v < g.nverts; ++v)
       z2r[static_cast<std::size_t>(g.v2z[static_cast<std::size_t>(v)])] =

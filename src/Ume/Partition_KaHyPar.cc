@@ -157,22 +157,12 @@ public:
   char const *name() const override { return name_; }
   char const *describe() const override { return describe_; }
 
-  void assign(SOA_Idx::Mesh const &mesh, Options const &opt,
-      Zone_Map &z2r) const override {
-    std::vector<int> const real = begin_assign(mesh, opt, z2r);
+  void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
+      std::vector<int> const &real, Zone_Map &z2r) const override {
+    /* Mt-KaHyPar declines one part and more parts than vertices; `assign()`
+       has answered both before this is reached, so every count that arrives
+       here is one the library will take. */
     Zone_Hypergraph const h = build_zone_hypergraph(mesh, opt);
-    if (h.nverts == 0)
-      return;
-
-    /* The degenerate part counts, answered the way every other method here
-       answers them rather than by asking the library what it makes of them:
-       one part, and more parts than there are zones to fill them. */
-    if (opt.nparts == 1 || h.nverts <= opt.nparts) {
-      for (int v = 0; v < h.nverts; ++v)
-        z2r[static_cast<std::size_t>(h.v2z[static_cast<std::size_t>(v)])] =
-            std::min(v, opt.nparts - 1);
-      return;
-    }
 
     /* A hypergraph with no nets has nothing to minimize -- no two real zones
        of this mesh share a point -- so every balanced answer is optimal and
