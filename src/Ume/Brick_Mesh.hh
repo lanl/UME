@@ -41,6 +41,7 @@
 #include "Ume/SOA_Idx_Mesh.hh"
 #include <cstdint>
 #include <iosfwd>
+#include <limits>
 #include <vector>
 
 namespace Ume {
@@ -99,7 +100,19 @@ struct Spec {
   //! Physical-boundary representation
   Boundary_Style boundary{Boundary_Style::BOUNDARY_ZONES};
 
-  constexpr int num_cells() const { return nx * ny * nz; }
+  /*! Number of lattice cells: 0 unless every extent is positive.  The
+      product is taken in 64 bits, where no pair of int extents can wrap, and
+      saturates at INT64_MAX for the triples that do not fit even there, so
+      the result is never a wrapped small number.  Whether it fits the int
+      indices a mesh is built on is checked by `select_cells()` and
+      `build()`. */
+  constexpr std::int64_t num_cells() const {
+    if (nx < 1 || ny < 1 || nz < 1)
+      return 0;
+    constexpr std::int64_t most = std::numeric_limits<std::int64_t>::max();
+    std::int64_t const nxy = std::int64_t{nx} * ny;
+    return nxy > most / nz ? most : nxy * nz;
+  }
 };
 
 //! Summary of a generated mesh
@@ -123,11 +136,16 @@ struct Stats {
 };
 
 //! Choose which lattice cells are tetrahedral (deterministic given `spec`)
+/*! Throws std::invalid_argument for a spec that cannot be built: an extent
+    that is not positive, or more cells (or, from the number of tet cells
+    alone, more sides) than the int indices of a mesh can address. */
 std::vector<Cell_Type> select_cells(Spec const &spec);
 
 //! Build a brick mesh into `mesh` using an explicit cell-type list
 /*! `cells` must have `spec.num_cells()` entries, indexed
-    `i + nx * (j + ny * k)`. */
+    `i + nx * (j + ny * k)`.  Throws std::invalid_argument, before anything
+    is allocated, if the mesh would have more entities of any kind than its
+    int indices can address. */
 Stats build(
     Spec const &spec, std::vector<Cell_Type> const &cells, SOA_Idx::Mesh &mesh);
 

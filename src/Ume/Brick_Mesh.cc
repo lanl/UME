@@ -21,10 +21,12 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <ostream>
 #include <stdexcept>
+#include <string>
 
 namespace Ume {
 namespace Brick {
@@ -495,7 +497,7 @@ void Builder::fill(Mesh &mesh) const {
 Stats Builder::run(Mesh &mesh) {
   make_points();
 
-  stats_.cells = spec_.num_cells();
+  stats_.cells = static_cast<int>(spec_.num_cells());
   for (int k = 0; k < spec_.nz; ++k)
     for (int j = 0; j < spec_.ny; ++j)
       for (int i = 0; i < spec_.nx; ++i) {
@@ -535,7 +537,7 @@ Stats Builder::run(Mesh &mesh) {
 
 //! Number of face-connected components of the tet-cell set
 int count_clusters(Spec const &spec, std::vector<Cell_Type> const &cells) {
-  int const n = spec.num_cells();
+  int const n = static_cast<int>(spec.num_cells());
   std::vector<int> parent(static_cast<size_t>(n));
   std::iota(parent.begin(), parent.end(), 0);
   auto find = [&parent](int a) {
@@ -580,6 +582,159 @@ int count_clusters(Spec const &spec, std::vector<Cell_Type> const &cells) {
       std::unique(roots.begin(), roots.end()) - roots.begin());
 }
 
+/* --- Can the mesh be indexed? ---
+
+   Every entity index in a Mesh is an int, and the Builder hands them out as
+   `static_cast<int>(vector.size())`, which wraps silently once a vector
+   outgrows INT_MAX.  The counts below are taken in 64 bits from the spec and
+   the cell-type list before the Builder allocates anything, so that a brick
+   that cannot be indexed is refused cheaply and by name. */
+
+//! The most entities of one kind that int indices can address
+constexpr std::int64_t INDEX_LIMIT = std::numeric_limits<int>::max();
+
+//! `nx x ny x nz`, for messages
+std::string extents(Spec const &spec) {
+  return std::to_string(spec.nx) + 'x' + std::to_string(spec.ny) + 'x' +
+      std::to_string(spec.nz);
+}
+
+//! The refusal for a mesh with more of `what` than INDEX_LIMIT
+/*! `at_least` says that `count` is a lower bound rather than the exact
+    number. */
+std::invalid_argument too_many(Spec const &spec, char const *const what,
+    std::int64_t const count, bool const at_least) {
+  return std::invalid_argument("brick: " + extents(spec) + " would have " +
+      (at_least ? "at least " : "") + std::to_string(count) + ' ' + what +
+      ", more than the " + std::to_string(INDEX_LIMIT) +
+      " an int index can address");
+}
+
+//! `spec.num_cells()` as an int, or std::invalid_argument if it is not one
+int checked_num_cells(Spec const &spec) {
+  if (spec.nx < 1 || spec.ny < 1 || spec.nz < 1)
+    throw std::invalid_argument("brick: nx, ny and nz must all be positive");
+  std::int64_t const n = spec.num_cells();
+  if (n > INDEX_LIMIT) {
+    /* num_cells() saturates for a product that does not fit 64 bits either,
+       and then the number it returns is only a bound. */
+    throw too_many(
+        spec, "cells", n, n == std::numeric_limits<std::int64_t>::max());
+  }
+  return static_cast<int>(n);
+}
+
+/*! How the lattice faces are split, which is all that distinguishes the
+    entity counts of one arrangement of tet cells from another's.  A lattice
+    face is split (into two triangles) when either cell it bounds is a tet. */
+struct Face_Splits {
+  std::int64_t split{0}; //!< split lattice faces
+  std::int64_t boundary{0}; //!< ... of which, on the brick boundary
+  std::int64_t hex{0}; //!< ... of which, with a hex cell on one side
+};
+
+//! Sizes of the entity vectors the Builder fills, in a width that cannot wrap
+struct Census {
+  std::int64_t points{0}, edges{0}, faces{0}, zones{0}, corners{0}, sides{0};
+};
+
+/*! The census of `spec` with `tets` subdivided cells whose faces are split as
+    `fs` says.  Requires `checked_num_cells(spec)` to have passed, so that no
+    product here can exceed a few hundred INT_MAX.  Every count is
+    nondecreasing in the members of `fs`, so a default `fs` is a lower bound
+    over every arrangement of that many tet cells. */
+Census census(
+    Spec const &spec, std::int64_t const tets, Face_Splits const &fs) {
+  std::int64_t const nx = spec.nx, ny = spec.ny, nz = spec.nz;
+  std::int64_t const hexes = spec.num_cells() - tets;
+  std::int64_t const lattice_edges = nx * (ny + 1) * (nz + 1) +
+      (nx + 1) * ny * (nz + 1) + (nx + 1) * (ny + 1) * nz;
+  std::int64_t const lattice_faces =
+      (nx + 1) * ny * nz + nx * (ny + 1) * nz + nx * ny * (nz + 1);
+  std::int64_t const boundary_faces = 2 * (ny * nz + nx * nz + nx * ny);
+  bool const bzones = spec.boundary == Boundary_Style::BOUNDARY_ZONES;
+
+  Census c;
+  c.points = (nx + 1) * (ny + 1) * (nz + 1);
+  /* A split face gains its diagonal; a Kuhn subdivision adds the body
+     diagonal, and six interior faces that its tetrahedra share. */
+  c.edges = lattice_edges + fs.split + tets;
+  c.faces = lattice_faces + fs.split + 6 * tets;
+  /* With BOUNDARY_ZONES each boundary face (two, if split) is a degenerate
+     zone with a corner at each of its points. */
+  c.zones = hexes + 6 * tets + (bzones ? boundary_faces + fs.boundary : 0);
+  c.corners = 8 * hexes + 24 * tets +
+      (bzones ? 4 * boundary_faces + 2 * fs.boundary : 0);
+  /* A hex zone has 24 sides, two more for each face split by a tet neighbor;
+     a tet has 12.  A boundary face carries one phantom side per edge, so
+     four, or six once split. */
+  c.sides = 24 * hexes + 2 * fs.hex + 72 * tets + 4 * boundary_faces +
+      2 * fs.boundary;
+  return c;
+}
+
+//! Throw std::invalid_argument if any count of `c` exceeds INDEX_LIMIT
+void require_indexable(Spec const &spec, Census const &c, bool const at_least) {
+  std::pair<char const *, std::int64_t> const counts[] = {{"sides", c.sides},
+      {"corners", c.corners}, {"zones", c.zones}, {"faces", c.faces},
+      {"edges", c.edges}, {"points", c.points}};
+  auto const worst = std::max_element(std::begin(counts), std::end(counts),
+      [](auto const &a, auto const &b) { return a.second < b.second; });
+  if (worst->second > INDEX_LIMIT)
+    throw too_many(spec, worst->first, worst->second, at_least);
+}
+
+//! Classify the lattice faces of `cells`; a pass over every cell
+Face_Splits scan_faces(Spec const &spec, std::vector<Cell_Type> const &cells) {
+  int const n[3] = {spec.nx, spec.ny, spec.nz};
+  int const stride[3] = {1, spec.nx, spec.nx * spec.ny};
+  auto const tet = [&cells](int const c) {
+    return cells[static_cast<size_t>(c)] == Cell_Type::TET;
+  };
+  Face_Splits fs;
+  /* Each cell accounts for the face at the high end of each axis, which is
+     shared with the next cell or lies on the boundary, and for the boundary
+     face at the low end if it has one. */
+  for (int k = 0; k < spec.nz; ++k)
+    for (int j = 0; j < spec.ny; ++j)
+      for (int i = 0; i < spec.nx; ++i) {
+        int const c = i + spec.nx * (j + spec.ny * k);
+        bool const t = tet(c);
+        int const ijk[3] = {i, j, k};
+        for (int a = 0; a < 3; ++a) {
+          if (ijk[a] + 1 < n[a]) {
+            bool const u = tet(c + stride[a]);
+            fs.split += (t || u);
+            fs.hex += (t != u);
+          } else if (t) {
+            ++fs.split;
+            ++fs.boundary;
+          }
+          if (ijk[a] == 0 && t) {
+            ++fs.split;
+            ++fs.boundary;
+          }
+        }
+      }
+  return fs;
+}
+
+//! The exact census of (`spec`, `cells`), or std::invalid_argument if any
+//! count in it is more than an int index can address
+/*! Requires `checked_num_cells(spec)` to have passed and `cells` to have that
+    many entries. */
+Census require_indexable(
+    Spec const &spec, std::vector<Cell_Type> const &cells) {
+  std::int64_t const tets =
+      std::count(cells.begin(), cells.end(), Cell_Type::TET);
+  /* The bound from the tet count alone settles the gross cases without the
+     pass over the cells; only a near miss needs the exact face split. */
+  require_indexable(spec, census(spec, tets, Face_Splits{}), true);
+  Census const exact = census(spec, tets, scan_faces(spec, cells));
+  require_indexable(spec, exact, false);
+  return exact;
+}
+
 } // namespace
 
 double Stats::tet_cell_fraction() const {
@@ -609,10 +764,7 @@ void Stats::print(std::ostream &os) const {
 }
 
 std::vector<Cell_Type> select_cells(Spec const &spec) {
-  int const ncells = spec.num_cells();
-  if (ncells < 1)
-    throw std::invalid_argument("brick: nx, ny and nz must all be positive");
-  std::vector<Cell_Type> cells(static_cast<size_t>(ncells), Cell_Type::HEX);
+  int const ncells = checked_num_cells(spec);
 
   double f = std::clamp(spec.tet_fraction, 0.0, 1.0);
   if (spec.basis == Fraction_Basis::ZONES) {
@@ -622,6 +774,14 @@ std::vector<Cell_Type> select_cells(Spec const &spec) {
   }
   int const target =
       std::clamp(static_cast<int>(std::llround(f * ncells)), 0, ncells);
+
+  /* The growth below marks exactly `target` cells, whatever their
+     arrangement, so the count that holds for every arrangement is known now.
+     build() takes the exact census later; this refuses the gross cases before
+     the shuffle allocates several words per cell. */
+  require_indexable(spec, census(spec, target, Face_Splits{}), true);
+
+  std::vector<Cell_Type> cells(static_cast<size_t>(ncells), Cell_Type::HEX);
   if (target == 0)
     return cells;
 
@@ -700,10 +860,17 @@ std::vector<Cell_Type> select_cells(Spec const &spec) {
 }
 
 Stats build(Spec const &spec, std::vector<Cell_Type> const &cells, Mesh &mesh) {
-  if (static_cast<int>(cells.size()) != spec.num_cells())
+  if (cells.size() != static_cast<size_t>(checked_num_cells(spec)))
     throw std::invalid_argument("brick: cell list has the wrong length");
+  Census const want = require_indexable(spec, cells);
   Builder builder{spec, cells};
   Stats stats = builder.run(mesh);
+  /* The refusal above is only as good as its census; hold it to the mesh. */
+  if (mesh.points.size() != want.points || mesh.edges.size() != want.edges ||
+      mesh.faces.size() != want.faces || mesh.zones.size() != want.zones ||
+      mesh.corners.size() != want.corners || mesh.sides.size() != want.sides)
+    throw std::logic_error(
+        "brick: the entity census disagrees with the mesh built");
   stats.tet_clusters = count_clusters(spec, cells);
   return stats;
 }
@@ -761,7 +928,7 @@ bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
       }
     }
   }
-  double const want_vol = spec.num_cells() * cell_vol;
+  double const want_vol = static_cast<double>(spec.num_cells()) * cell_vol;
   if (std::abs(total_vol - want_vol) > 1e-10 * want_vol)
     fail("mesh volume") << total_vol << ", expected " << want_vol << '\n';
 

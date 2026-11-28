@@ -20,8 +20,10 @@
 #include "Ume/gradient.hh"
 #include "Ume/mesh_audit.hh"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <climits>
 #include <sstream>
 
 using namespace Ume;
@@ -133,7 +135,7 @@ TEST_CASE("brick: cell selection honors the requested fraction", "[brick]") {
     int const tets = static_cast<int>(
         std::count(cells.begin(), cells.end(), Brick::Cell_Type::TET));
     INFO("cell fraction " << f);
-    CHECK(tets == std::llround(f * spec.num_cells()));
+    CHECK(tets == std::llround(f * static_cast<double>(spec.num_cells())));
   }
 
   /* A zone fraction t needs a cell fraction t / (6 - 5t), because each
@@ -143,8 +145,8 @@ TEST_CASE("brick: cell selection honors the requested fraction", "[brick]") {
   auto const cells = Brick::select_cells(spec);
   int const tets = static_cast<int>(
       std::count(cells.begin(), cells.end(), Brick::Cell_Type::TET));
-  int const zones = 6 * tets + (spec.num_cells() - tets);
-  CHECK_THAT(static_cast<double>(6 * tets) / zones,
+  auto const zones = 6 * tets + (spec.num_cells() - tets);
+  CHECK_THAT(static_cast<double>(6 * tets) / static_cast<double>(zones),
       Catch::Matchers::WithinAbs(0.5, 0.01));
 }
 
@@ -167,6 +169,64 @@ TEST_CASE("brick: clustering controls the number of components", "[brick]") {
   int const mixed = clusters(spec, Brick::select_cells(spec));
   CHECK(mixed > 1);
   CHECK(mixed < scattered);
+}
+
+TEST_CASE(
+    "brick: a mesh its int indices cannot address is refused", "[brick]") {
+  using Catch::Matchers::ContainsSubstring;
+  using Catch::Matchers::MessageMatches;
+
+  SECTION("more cells than an int can count") {
+    Brick::Spec spec;
+    spec.nx = spec.ny = spec.nz = 2000; // 8e9 cells
+    CHECK(spec.num_cells() == 8'000'000'000LL);
+    CHECK_THROWS_MATCHES(Brick::select_cells(spec), std::invalid_argument,
+        MessageMatches(ContainsSubstring("8000000000 cells")));
+
+    /* A product of three ints can overrun 64 bits too; it must not come back
+       around as a small positive number. */
+    spec.nx = spec.ny = spec.nz = 3'000'000;
+    CHECK(spec.num_cells() > INT_MAX);
+    CHECK_THROWS_AS(Brick::select_cells(spec), std::invalid_argument);
+  }
+
+  SECTION("more sides than an int can index, from fewer cells than it can "
+          "count") {
+    /* 48M cells is well under INT_MAX / 24, the budget a hex-only brick has,
+       but every cell subdivided carries 72 sides. */
+    Brick::Spec spec;
+    spec.nx = 400;
+    spec.ny = 400;
+    spec.nz = 300;
+    spec.tet_fraction = 1.0;
+    spec.basis = Brick::Fraction_Basis::CELLS;
+    CHECK_THROWS_MATCHES(Brick::select_cells(spec), std::invalid_argument,
+        MessageMatches(ContainsSubstring("sides")));
+
+    /* The same brick as an explicit cell list goes straight to build(), which
+       has to refuse it before allocating anything mesh-sized. */
+    std::vector<Brick::Cell_Type> const cells(
+        static_cast<size_t>(spec.num_cells()), Brick::Cell_Type::TET);
+    Mesh mesh;
+    Ume::attach_serial_transport(mesh);
+    CHECK_THROWS_MATCHES(Brick::build(spec, cells, mesh), std::invalid_argument,
+        MessageMatches(
+            ContainsSubstring("sides") && ContainsSubstring("2147483647")));
+    CHECK(mesh.sides.size() == 0);
+  }
+
+  SECTION("a small brick still builds") {
+    Brick::Spec spec;
+    spec.nx = 3;
+    spec.ny = 2;
+    spec.nz = 2;
+    spec.tet_fraction = 0.5;
+    Mesh mesh;
+    Ume::attach_serial_transport(mesh);
+    Brick::Stats const stats = Brick::build(spec, mesh);
+    CHECK(stats.cells == 12);
+    CHECK(stats.real_sides + stats.phantom_sides == mesh.sides.size());
+  }
 }
 
 TEST_CASE("brick: generated meshes satisfy the mesh invariants", "[brick]") {
