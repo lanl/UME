@@ -2424,6 +2424,22 @@ long elements_in(Ume::Comm::Neighbors const &n) {
   return total;
 }
 
+} // namespace
+
+TEST_CASE("decompose: entities() lists the mesh in Kind order", "[partition]") {
+  /* The switch above is the independent spelling of the order; the library's
+     one accessor has to agree with it, kind for kind, because everything
+     that pairs `Decomposition::layouts()` with a mesh goes through it. */
+  Mesh mesh;
+  for (int k = 0; k < Part::NKINDS; ++k) {
+    INFO(Part::kind_name(k));
+    CHECK(Part::entities(mesh)[static_cast<std::size_t>(k)] ==
+        &entity_of(mesh, k));
+  }
+}
+
+namespace {
+
 //! z % nparts over the real zones: the worst zone map there is
 Part::Zone_Map scattered(Mesh const &mesh, int nparts) {
   Part::Zone_Map z2r(static_cast<std::size_t>(mesh.zones.size()), -1);

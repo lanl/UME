@@ -118,15 +118,14 @@ Metrics measure(Mesh const &src, Decomposition const &d) {
   m.neighbors.assign(nps, 0);
 
   auto const layouts = d.layouts();
-  Entity const *const ents[NKINDS]{&src.points, &src.edges, &src.faces,
-      &src.zones, &src.corners, &src.sides, &src.iotas};
+  auto const ents = entities(src);
 
   std::vector<std::set<int>> all_nbr(nps);
 
   for (int k = 0; k < NKINDS; ++k) {
     Entity_Layout const &l = *layouts[static_cast<std::size_t>(k)];
     Kind_Metrics &km = m.kinds[static_cast<std::size_t>(k)];
-    auto const &mask = ents[k]->mask;
+    auto const &mask = ents[static_cast<std::size_t>(k)]->mask;
     int const nglobal = l.nglobal();
 
     /* Ghost zones, corners and sides are only exchanged when the

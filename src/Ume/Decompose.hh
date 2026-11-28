@@ -58,6 +58,7 @@
 #include "Ume/CSR.hh"
 #include "Ume/Partition.hh"
 #include "Ume/SOA_Idx_Mesh.hh"
+#include <array>
 #include <vector>
 
 namespace Ume {
@@ -153,6 +154,11 @@ char const *kind_name(int kind);
 constexpr bool is_shared_kind(int kind) {
   return kind == POINT || kind == EDGE || kind == FACE;
 }
+
+//! The entities of `m` in `Kind` order, for code that walks the kinds
+/*! The one place that says `m.points` is `POINT`: everything that pairs a
+    mesh's entities with `Decomposition::layouts()` goes through here. */
+std::array<SOA_Idx::Entity const *, NKINDS> entities(SOA_Idx::Mesh const &m);
 
 //! Where everything ended up, for every rank at once
 struct Decomposition {

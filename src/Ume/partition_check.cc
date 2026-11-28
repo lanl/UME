@@ -15,6 +15,7 @@
 
 #include "Ume/partition_check.hh"
 #include "Ume/CSR.hh"
+#include "Ume/Decompose.hh"
 #include <algorithm>
 #include <array>
 #include <ostream>
@@ -36,28 +37,10 @@ using Coord = DS_Types::VEC3_T;
 //! The coordinates an entity is built on, sorted and deduplicated
 using Point_Set = std::vector<Coord>;
 
-enum Kind { POINT, EDGE, FACE, ZONE, CORNER, SIDE, IOTA, NKINDS };
-
-constexpr std::array<char const *, NKINDS> KIND_NAME{
-    "point", "edge", "face", "zone", "corner", "side", "iota"};
-
+/* `Kind`, `kind_name` and `entities` come from Decompose.hh, which is where
+   the order they name is decided. */
 Entity const &entity(Mesh const &m, int const k) {
-  switch (k) {
-  case POINT:
-    return m.points;
-  case EDGE:
-    return m.edges;
-  case FACE:
-    return m.faces;
-  case ZONE:
-    return m.zones;
-  case CORNER:
-    return m.corners;
-  case SIDE:
-    return m.sides;
-  default:
-    return m.iotas;
-  }
+  return *entities(m)[static_cast<std::size_t>(k)];
 }
 
 Comm::Neighbors const &neighbors_of(Entity const &e, bool const copies) {
@@ -326,12 +309,9 @@ private:
   //! `rank 2 face 17`, the way every message here names an entity
   static std::ostream &where(
       std::ostream &os, int const r, int const k, int const i) {
-    return os << "rank " << r << ' ' << KIND_NAME[static_cast<std::size_t>(k)]
-              << ' ' << i;
+    return os << "rank " << r << ' ' << kind_name(k) << ' ' << i;
   }
-  static char const *kname(int const k) {
-    return KIND_NAME[static_cast<std::size_t>(k)];
-  }
+  static char const *kname(int const k) { return kind_name(k); }
 
   static constexpr bool in(int const i, int const n) { return i >= 0 && i < n; }
   //! Is `i` of `kind` a ghost on rank `r`?

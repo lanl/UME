@@ -92,6 +92,11 @@ void Entity_Layout::index_holders() {
   ghost_holders = invert(gstart, ggid, nglobal());
 }
 
+std::array<SOA_Idx::Entity const *, NKINDS> entities(SOA_Idx::Mesh const &m) {
+  return {
+      &m.points, &m.edges, &m.faces, &m.zones, &m.corners, &m.sides, &m.iotas};
+}
+
 namespace {
 
 //! (global index, rank), so that a sort groups the ranks holding one entity
@@ -195,11 +200,8 @@ private:
 
 //! True if any entity of `src` is a ghost
 bool has_ghosts(SOA_Idx::Mesh const &src) {
-  SOA_Idx::Entity const *const entities[] = {&src.points, &src.edges,
-      &src.faces, &src.zones, &src.corners, &src.sides, &src.iotas};
-  return std::ranges::any_of(entities, [](SOA_Idx::Entity const *e) {
-    return e->local_size() != e->size();
-  });
+  return std::ranges::any_of(entities(src),
+      [](SOA_Idx::Entity const *e) { return e->local_size() != e->size(); });
 }
 
 //! Give every zone that is not a ghost a rank
