@@ -30,42 +30,6 @@ using SOA_Idx::Mesh;
 
 namespace {
 
-//! For each global entity, the ranks holding it, ascending
-/*! The layouts are keyed rank-to-entities, which is what building a rank's
-    mesh needs; every question here is the other way round -- how many ranks
-    hold this entity, and which. */
-class Presence {
-public:
-  Presence(std::vector<int> const &start, std::vector<int> const &gid,
-      int nparts, int nglobal) {
-    start_.assign(static_cast<std::size_t>(nglobal) + 1, 0);
-    for (int const g : gid)
-      start_[static_cast<std::size_t>(g) + 1] += 1;
-    for (int g = 0; g < nglobal; ++g)
-      start_[static_cast<std::size_t>(g) + 1] +=
-          start_[static_cast<std::size_t>(g)];
-
-    rank_.resize(gid.size());
-    std::vector<int> fill(start_.begin(), start_.end() - 1);
-    for (int r = 0; r < nparts; ++r)
-      for (int i = start[static_cast<std::size_t>(r)];
-          i < start[static_cast<std::size_t>(r) + 1]; ++i)
-        rank_[static_cast<std::size_t>(fill[static_cast<std::size_t>(
-            gid[static_cast<std::size_t>(i)])]++)] = r;
-  }
-
-  std::span<int const> operator[](int g) const {
-    auto const b =
-        static_cast<std::size_t>(start_[static_cast<std::size_t>(g)]);
-    auto const e =
-        static_cast<std::size_t>(start_[static_cast<std::size_t>(g) + 1]);
-    return std::span<int const>{rank_.data() + b, e - b};
-  }
-
-private:
-  std::vector<int> start_, rank_;
-};
-
 //! Heaviest entry over the mean, or 0 when there is nothing to balance
 double imbalance_of(std::vector<long> const &load, long total) {
   if (total <= 0 || load.empty())
@@ -211,12 +175,12 @@ Metrics measure(Mesh const &src, Decomposition const &d) {
     };
 
     /* This mirrors `fill_common` in `Decompose.cc` exactly, entity for
-       entity, which is what makes the numbers below predictions of what
-       `extract` will produce rather than an independent estimate of it. */
-    Presence const locals{l.start, l.gid, np, nglobal};
-    Presence const ghosts{l.gstart, l.ggid, np, nglobal};
+       entity, and reads the same holders tables, which is what makes the
+       numbers below predictions of what `extract` will produce rather than an
+       independent estimate of it. */
     for (int g = 0; g < nglobal; ++g) {
-      std::span<int const> const on = shared ? locals[g] : ghosts[g];
+      std::span<int const> const on =
+          shared ? l.holders[g] : l.ghost_holders[g];
       if (on.empty())
         continue;
       int const owner = l.owner[static_cast<std::size_t>(g)];
