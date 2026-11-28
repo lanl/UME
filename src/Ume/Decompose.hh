@@ -100,7 +100,13 @@ struct Decompose_Options {
 /*! A CSR of locals and a CSR of ghosts, both by rank and both listing global
     indices in ascending order, plus the SOURCE rank of each global entity.
     Together those are enough to build any rank's mesh, and any rank's view of
-    any other rank's mesh. */
+    any other rank's mesh.
+
+    The same two tables are also kept the other way round, keyed by global
+    index.  Building a rank's mesh needs rank-to-entities; deciding which
+    ranks to tell about an entity, and how many share it at all, needs
+    entity-to-ranks, and `extract` is called once per rank, so inverting the
+    layout there would cost every rank a pass over the whole mesh. */
 struct Entity_Layout {
   //! Locals of rank `r` are `gid[start[r] .. start[r+1])`, ascending
   std::vector<int> start, gid;
@@ -111,6 +117,10 @@ struct Entity_Layout {
       simply the rank that holds the entity, so it is also what a ghost's
       `src_pe` should be. */
   std::vector<int> owner;
+  //! Global index -> the ranks holding it as a local, ascending
+  CSR holders;
+  //! Global index -> the ranks holding it as a ghost, ascending
+  CSR ghost_holders;
 
   int nparts() const { return static_cast<int>(start.size()) - 1; }
   //! The number of global entities of this kind in the serial mesh
@@ -124,6 +134,9 @@ struct Entity_Layout {
   int local_index(int r, int g) const;
   //! The global index of local index `l` on rank `r`
   int global_index(int r, int l) const;
+
+  //! Fill `holders` and `ghost_holders` from the rank-keyed tables
+  void index_holders();
 };
 
 //! The entity kinds, in the order `Mesh` declares them

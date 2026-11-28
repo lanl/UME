@@ -16,6 +16,7 @@
 #include "Ume/Decompose.hh"
 #include "Ume/random.hh"
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <map>
 #include <span>
@@ -63,6 +64,32 @@ int Entity_Layout::global_index(int r, int l) const {
     return gid[static_cast<std::size_t>(start[static_cast<std::size_t>(r)] + l)];
   return ggid[static_cast<std::size_t>(
       gstart[static_cast<std::size_t>(r)] + l - nl)];
+}
+
+namespace {
+
+//! Turn a rank-keyed CSR of global indices round, into entity -> ranks
+/*! Position `i` of `gid` belongs to the rank whose range contains it, and
+    walking the positions in order visits the ranks in order, so each entity's
+    list of ranks comes out ascending. */
+CSR invert(std::vector<int> const &start, std::vector<int> const &gid,
+    int const nglobal) {
+  auto rank_at = [&start](int const i) {
+    return static_cast<int>(std::upper_bound(start.begin(), start.end(), i) -
+               start.begin()) -
+        1;
+  };
+  return build_csr(
+      nglobal, static_cast<int>(gid.size()),
+      [&gid](int const i) { return gid[static_cast<std::size_t>(i)]; },
+      Keep_All{}, rank_at);
+}
+
+} // namespace
+
+void Entity_Layout::index_holders() {
+  holders = invert(start, gid, nglobal());
+  ghost_holders = invert(gstart, ggid, nglobal());
 }
 
 namespace {
@@ -394,6 +421,9 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
   to_csr(gs, nparts, d.sides.gstart, d.sides.ggid);
   to_csr(gc, nparts, d.corners.gstart, d.corners.ggid);
 
+  for (Kind const &k : kinds)
+    k.layout->index_holders();
+
   return d;
 }
 
@@ -401,56 +431,37 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
 
 namespace {
 
-//! For each global entity, the ranks holding it, ascending
-/*! The layouts are keyed the other way round -- rank to entities -- which is
-    what a rank's own mesh needs.  Turning one round is what the *other* half
-    of `extract` needs: which ranks to tell about an entity this rank sources,
-    and how many ranks share it at all. */
-class Presence {
-public:
-  Presence(std::vector<int> const &start, std::vector<int> const &gid,
-      int nparts, int nglobal) {
-    start_.assign(static_cast<std::size_t>(nglobal) + 1, 0);
-    for (int const g : gid)
-      start_[static_cast<std::size_t>(g) + 1] += 1;
-    for (int g = 0; g < nglobal; ++g)
-      start_[static_cast<std::size_t>(g) + 1] +=
-          start_[static_cast<std::size_t>(g)];
-
-    rank_.resize(gid.size());
-    std::vector<int> fill(start_.begin(), start_.end() - 1);
-    for (int r = 0; r < nparts; ++r)
-      for (int i = start[static_cast<std::size_t>(r)];
-          i < start[static_cast<std::size_t>(r) + 1]; ++i)
-        rank_[static_cast<std::size_t>(
-            fill[static_cast<std::size_t>(gid[static_cast<std::size_t>(i)])]++)] =
-            r;
-  }
-
-  std::span<int const> operator[](int g) const {
-    auto const b = static_cast<std::size_t>(start_[static_cast<std::size_t>(g)]);
-    auto const e =
-        static_cast<std::size_t>(start_[static_cast<std::size_t>(g) + 1]);
-    return std::span<int const>{rank_.data() + b, e - b};
-  }
-
-private:
-  std::vector<int> start_, rank_;
-};
-
 //! Global index to this rank's local index, or -1
+/*! A table over every global index costs a pass over the whole mesh to fill
+    and nothing per lookup; a binary search over the rank's own sorted lists
+    costs nothing to fill and a logarithm per lookup.  `extract` runs once per
+    rank, so the table is only built when the rank holds enough of the mesh
+    for its lookups to pay for it.  That keeps a whole decomposition at
+    O(N log N) however many parts there are, and a one-part one as fast as
+    the table alone. */
 class Renumber {
 public:
-  Renumber(Entity_Layout const &l, int pe, int nglobal)
-      : g2l_(static_cast<std::size_t>(nglobal), -1) {
-    for (int i = 0; i < l.size(pe); ++i)
-      g2l_[static_cast<std::size_t>(l.global_index(pe, i))] = i;
+  Renumber(Entity_Layout const &l, int pe) : l_{&l}, pe_{pe} {
+    int const n = l.size(pe);
+    auto const lookups =
+        static_cast<long>(n) * std::bit_width(static_cast<unsigned>(n));
+    if (n > 0 && lookups >= l.nglobal()) {
+      table_.assign(static_cast<std::size_t>(l.nglobal()), -1);
+      for (int i = 0; i < n; ++i)
+        table_[static_cast<std::size_t>(l.global_index(pe, i))] = i;
+    }
   }
   int operator[](int g) const {
-    return (g >= 0 && g < static_cast<int>(g2l_.size()))
-        ? g2l_[static_cast<std::size_t>(g)]
+    if (table_.empty())
+      return l_->local_index(pe_, g);
+    return (g >= 0 && g < static_cast<int>(table_.size()))
+        ? table_[static_cast<std::size_t>(g)]
         : -1;
   }
+  //! How many entities this rank holds, locals and ghosts together
+  int size() const { return l_->size(pe_); }
+  //! The global index of local index `i` on this rank
+  int global(int i) const { return l_->global_index(pe_, i); }
   //! The same, but a map that fails to resolve is a bug rather than a value
   int require(int g, char const *what, int at) const {
     int const l = (*this)[g];
@@ -462,7 +473,9 @@ public:
   }
 
 private:
-  std::vector<int> g2l_;
+  Entity_Layout const *l_;
+  int pe_;
+  std::vector<int> table_;
 };
 
 //! Everything about one entity kind that does not involve its own maps
@@ -472,8 +485,6 @@ private:
 void fill_common(SOA_Idx::Entity const &se, SOA_Idx::Entity &de,
     Entity_Layout const &l, int pe, bool shared_kind, bool comm) {
   int const nl = l.local_size(pe), ng = l.ghost_local_size(pe);
-  Presence const locals{l.start, l.gid, l.nparts(), l.nglobal()};
-  Presence const ghosts{l.gstart, l.ggid, l.nparts(), l.nglobal()};
 
   std::map<int, std::vector<int>> cpys, srcs;
 
@@ -485,7 +496,7 @@ void fill_common(SOA_Idx::Entity const &se, SOA_Idx::Entity &de,
     if (shared_kind) {
       /* A point, edge or face on a cut is a real entity on every rank that
          holds it; one of them is the SOURCE and the rest are COPYs. */
-      auto const on = locals[g];
+      auto const on = l.holders[g];
       if (on.size() == 1)
         de.comm_type[static_cast<std::size_t>(i)] = SOA_Idx::Entity::INTERNAL;
       else if (owner == pe) {
@@ -500,7 +511,7 @@ void fill_common(SOA_Idx::Entity const &se, SOA_Idx::Entity &de,
     } else {
       /* A zone, corner or side is real on exactly one rank; it is a SOURCE
          only when somebody else keeps a ghost of it. */
-      auto const shadows = comm ? ghosts[g] : std::span<int const>{};
+      auto const shadows = comm ? l.ghost_holders[g] : std::span<int const>{};
       de.comm_type[static_cast<std::size_t>(i)] = shadows.empty()
           ? SOA_Idx::Entity::INTERNAL
           : SOA_Idx::Entity::SOURCE;
@@ -606,41 +617,40 @@ void extract(SOA_Idx::Mesh const &src, Decomposition const &d, int pe,
     fill_common(
         *k.se, *k.de, *k.layout, pe, k.shared, k.shared || d.opt.ghost_entity_comm);
 
-  Renumber const p{d.points, pe, src.points.size()};
-  Renumber const e{d.edges, pe, src.edges.size()};
-  Renumber const f{d.faces, pe, src.faces.size()};
-  Renumber const z{d.zones, pe, src.zones.size()};
-  Renumber const c{d.corners, pe, src.corners.size()};
-  Renumber const s{d.sides, pe, src.sides.size()};
-  Renumber const a{d.iotas, pe, src.iotas.size()};
+  Renumber const p{d.points, pe};
+  Renumber const e{d.edges, pe};
+  Renumber const f{d.faces, pe};
+  Renumber const z{d.zones, pe};
+  Renumber const c{d.corners, pe};
+  Renumber const s{d.sides, pe};
+  Renumber const a{d.iotas, pe};
+
+  /* Every loop below walks this rank's entities and looks each one up in the
+     serial mesh, not the other way round, so that extracting one rank costs
+     the size of that rank and not the size of the whole mesh. */
 
   //! Copy `name` from `src`, renumbering each entry through `to`
   auto remap = [&](char const *name, Renumber const &from, Renumber const &to,
-                   char const *what, int n) {
+                   char const *what) {
     auto const &in = src.ds->caccess_intv(name);
     auto &out = dst.ds->access_intv(name);
-    for (int g = 0; g < n; ++g) {
-      int const l = from[g];
-      if (l >= 0)
-        out[static_cast<std::size_t>(l)] =
-            to.require(in[static_cast<std::size_t>(g)], what, g);
+    for (int l = 0; l < from.size(); ++l) {
+      int const g = from.global(l);
+      out[static_cast<std::size_t>(l)] =
+          to.require(in[static_cast<std::size_t>(g)], what, g);
     }
   };
-
-  int const pll = src.points.size(), ell = src.edges.size();
-  int const fll = src.faces.size(), cll = src.corners.size();
-  int const sll = src.sides.size(), all = src.iotas.size();
 
   {
     auto const &in = src.ds->caccess_vec3v("pcoord");
     auto &out = dst.ds->access_vec3v("pcoord");
-    for (int g = 0; g < pll; ++g)
-      if (p[g] >= 0)
-        out[static_cast<std::size_t>(p[g])] = in[static_cast<std::size_t>(g)];
+    for (int l = 0; l < p.size(); ++l)
+      out[static_cast<std::size_t>(l)] =
+          in[static_cast<std::size_t>(p.global(l))];
   }
 
-  remap("m:e>p1", e, p, "m:e>p1", ell);
-  remap("m:e>p2", e, p, "m:e>p2", ell);
+  remap("m:e>p1", e, p, "m:e>p1");
+  remap("m:e>p2", e, p, "m:e>p2");
 
   /* `m:f>z1/z2` is the one map allowed to dangle: -1 means "no zone on that
      side of this face", which is what a cut face looks like when there is no
@@ -648,21 +658,21 @@ void extract(SOA_Idx::Mesh const &src, Decomposition const &d, int pe,
   for (char const *name : {"m:f>z1", "m:f>z2"}) {
     auto const &in = src.ds->caccess_intv(name);
     auto &out = dst.ds->access_intv(name);
-    for (int g = 0; g < fll; ++g)
-      if (f[g] >= 0)
-        out[static_cast<std::size_t>(f[g])] = z[in[static_cast<std::size_t>(g)]];
+    for (int l = 0; l < f.size(); ++l)
+      out[static_cast<std::size_t>(l)] =
+          z[in[static_cast<std::size_t>(f.global(l))]];
   }
 
-  remap("m:c>p", c, p, "m:c>p", cll);
-  remap("m:c>z", c, z, "m:c>z", cll);
+  remap("m:c>p", c, p, "m:c>p");
+  remap("m:c>z", c, z, "m:c>z");
 
-  remap("m:s>z", s, z, "m:s>z", sll);
-  remap("m:s>f", s, f, "m:s>f", sll);
-  remap("m:s>e", s, e, "m:s>e", sll);
-  remap("m:s>p1", s, p, "m:s>p1", sll);
-  remap("m:s>p2", s, p, "m:s>p2", sll);
-  remap("m:s>c1", s, c, "m:s>c1", sll);
-  remap("m:s>c2", s, c, "m:s>c2", sll);
+  remap("m:s>z", s, z, "m:s>z");
+  remap("m:s>f", s, f, "m:s>f");
+  remap("m:s>e", s, e, "m:s>e");
+  remap("m:s>p1", s, p, "m:s>p1");
+  remap("m:s>p2", s, p, "m:s>p2");
+  remap("m:s>c1", s, c, "m:s>c1");
+  remap("m:s>c2", s, c, "m:s>c2");
 
   /*! The side-to-side maps are the only ones that can leave this rank.  A
       ghost side's `m:s>s5` is on a face of the ghost zone we did not import;
@@ -681,23 +691,20 @@ void extract(SOA_Idx::Mesh const &src, Decomposition const &d, int pe,
     bool const is_s5 = std::string_view{name} == "m:s>s5";
     auto const &in = src.ds->caccess_intv(name);
     auto &out = dst.ds->access_intv(name);
-    for (int g = 0; g < sll; ++g) {
-      int const l = s[g];
-      if (l < 0)
-        continue;
-      int const gp = in[static_cast<std::size_t>(g)];
+    for (int l = 0; l < s.size(); ++l) {
+      int const gp = in[static_cast<std::size_t>(s.global(l))];
       int const partner = (gp >= 0) ? s[gp] : -1;
       out[static_cast<std::size_t>(l)] =
           (partner >= 0) ? partner : (is_s5 ? -1 : l);
     }
   }
 
-  if (all > 0) {
-    remap("m:a>z", a, z, "m:a>z", all);
-    remap("m:a>f", a, f, "m:a>f", all);
-    remap("m:a>p", a, p, "m:a>p", all);
-    remap("m:a>e", a, e, "m:a>e", all);
-    remap("m:a>s", a, s, "m:a>s", all);
+  if (src.iotas.size() > 0) {
+    remap("m:a>z", a, z, "m:a>z");
+    remap("m:a>f", a, f, "m:a>f");
+    remap("m:a>p", a, p, "m:a>p");
+    remap("m:a>e", a, e, "m:a>e");
+    remap("m:a>s", a, s, "m:a>s");
   }
 
   if (d.opt.split_subsets) {

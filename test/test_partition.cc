@@ -1662,6 +1662,38 @@ TEST_CASE("decompose: local and ghost indices round trip", "[partition]") {
   }
 }
 
+TEST_CASE("decompose: the holders tables invert the layouts", "[partition]") {
+  /* `extract` and `measure` read `holders` and `ghost_holders` rather than
+     the rank-keyed lists, so the two views have to say the same thing: rank
+     r is in `holders[g]` exactly when g is in r's local range, and the ranks
+     come out ascending, which is the order the neighbor lists are built in. */
+  for (Case const &c : cases()) {
+    INFO(c.describe());
+    Mesh mesh;
+    Part::Decomposition const d = decompose(mesh, c);
+    for (int k = 0; k < Part::NKINDS; ++k) {
+      INFO(Part::kind_name(k));
+      Part::Entity_Layout const &l = *d.layouts()[static_cast<std::size_t>(k)];
+      REQUIRE(l.holders.nrows() == l.nglobal());
+      REQUIRE(l.ghost_holders.nrows() == l.nglobal());
+      REQUIRE(l.holders.value.size() == l.gid.size());
+      REQUIRE(l.ghost_holders.value.size() == l.ggid.size());
+
+      for (int g = 0; g < l.nglobal(); ++g) {
+        std::vector<int> local, ghost;
+        for (int r = 0; r < c.nparts; ++r) {
+          int const i = l.local_index(r, g);
+          if (i < 0)
+            continue;
+          (i < l.local_size(r) ? local : ghost).push_back(r);
+        }
+        REQUIRE(std::ranges::equal(l.holders[g], local));
+        REQUIRE(std::ranges::equal(l.ghost_holders[g], ghost));
+      }
+    }
+  }
+}
+
 TEST_CASE("decompose: ghosts name only entities the rank already holds",
     "[partition]") {
   for (Case const &c : cases()) {
