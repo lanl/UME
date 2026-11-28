@@ -221,3 +221,9 @@ tests; only the Debug builds do.
     `scale & (scale - 1)` accepted the most negative `int` only because
     `scale - 1` wraps around, which `-O0` does and an optimizer is not
     required to do.
+
+The other `error_stop` test, `error_stop_mpi_abort_returns` (MPI builds
+with a static `Ume` only), needs no Debug build. Its probe defines an
+`MPI_Abort` that returns `MPI_SUCCESS`, which the MPI standard allows;
+when `halt()` exited only on an `MPI_Abort` that failed, `error_stop`
+returned to the probe, which exited 0, at every optimization level.

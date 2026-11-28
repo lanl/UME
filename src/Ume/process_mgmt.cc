@@ -102,23 +102,19 @@ void report_error(char const msg[], bool const show_bt) {
  * destructor of the function-local static behind GetMemPool()) and its
  * assertion that no claims are outstanding never run, and nothing is freed
  * under a Kokkos that may already be gone.  report_error has flushed stdout;
- * stderr is unbuffered.  _Exit is also the fallback for an MPI_Abort that
- * returns. */
-void halt() {
+ * stderr is unbuffered.  The standard asks MPI_Abort only for a best attempt,
+ * so it may return, with any status, MPI_SUCCESS included; its status is
+ * ignored, and every path ends in std::_Exit. */
+[[noreturn]] void halt() {
 #ifdef HAVE_MPI
-  int mpi_is_initialized, mpi_is_finalized, err = 0;
+  int mpi_is_initialized, mpi_is_finalized;
   MPI_Initialized(&mpi_is_initialized);
   MPI_Finalized(&mpi_is_finalized);
 
-  if (mpi_is_initialized && !mpi_is_finalized) {
-    err = MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
-    if (err)
-      std::_Exit(EXIT_FAILURE);
-  } else
-    std::_Exit(EXIT_FAILURE);
-#else
-  std::_Exit(EXIT_FAILURE);
+  if (mpi_is_initialized && !mpi_is_finalized)
+    MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
 #endif
+  std::_Exit(EXIT_FAILURE);
 }
 
 std::optional<size_t> get_env_size(char const name[]) {

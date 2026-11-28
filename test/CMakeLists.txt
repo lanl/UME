@@ -94,6 +94,29 @@ add_test(NAME error_stop_pool_fits
 set_tests_properties(error_stop_pool_exhausted error_stop_pool_fits
   PROPERTIES TIMEOUT 90)
 
+# Under MPI, error_stop leaves through MPI_Abort, which the standard lets
+# return.  The MPI probe defines an MPI_Abort that prints a marker and returns
+# MPI_SUCCESS; error_stop must still exit with a failure status, after the
+# marker, and never reach the probe's "error_stop returned".  The probe's
+# MPI_Abort replaces libmpi's only when libUme is a static archive, so the test
+# is registered only for a static Ume.  The probe never touches the pool;
+# POOL_MB is set because the script requires it.
+get_target_property(_ume_type Ume TYPE)
+if(USE_MPI AND _ume_type STREQUAL "STATIC_LIBRARY")
+  add_executable(error_stop_mpi_probe error_stop_mpi_probe.cc)
+  target_link_libraries(error_stop_mpi_probe PRIVATE Ume)
+  target_compile_definitions(error_stop_mpi_probe PRIVATE
+    ${COMMON_COMPILE_DEFINITIONS})
+  add_test(NAME error_stop_mpi_abort_returns
+    COMMAND ${CMAKE_COMMAND}
+      -DPOOL_MB=1
+      "-DEXPECT=error_stop_mpi_probe: stopping\\..*error_stop_mpi_probe: MPI_Abort called; it returns"
+      "-DREJECT=error_stop returned"
+      -DPROBE=$<TARGET_FILE:error_stop_mpi_probe>
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_error_stop.cmake)
+  set_tests_properties(error_stop_mpi_abort_returns PROPERTIES TIMEOUT 90)
+endif()
+
 # Driver test meshes
 
 # Writes a one-partition mesh holding only zones with the given masks; the
