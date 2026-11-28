@@ -115,8 +115,6 @@ Options:
 )";
 }
 
-double norm(VEC3_T const &v) { return std::sqrt(dotprod(v, v)); }
-
 template <typename T> bool parse(std::string_view text, T &out) {
   auto const last = text.data() + text.size();
   auto const [ptr, ec] = std::from_chars(text.data(), last, out);
@@ -313,7 +311,7 @@ bool read_reference(std::string const &path, Reference &ref) {
       return false;
     }
     ref.zgrad.emplace(gid, g);
-    ref.scale = std::max(ref.scale, norm(g));
+    ref.scale = std::max(ref.scale, vectormag(g));
   }
   return true;
 }
@@ -342,7 +340,8 @@ int compare_reference(Reference const &ref, Mesh const &mesh,
       continue;
     }
     checked += 1;
-    double const err = norm(zgrad[static_cast<std::size_t>(z)] - it->second);
+    double const err =
+        vectormag(zgrad[static_cast<std::size_t>(z)] - it->second);
     worst = std::max(worst, err);
     if (err > allowed) {
       os << "PE" << mesh.mype << " zone " << z << " (global " << gid

@@ -68,8 +68,6 @@ Brick::Spec mixed_spec() {
   return spec;
 }
 
-double norm(VEC3_T const &v) { return std::sqrt(dotprod(v, v)); }
-
 //! The real zones of `mesh`, in local index order
 std::vector<int> real_zones(Mesh const &mesh) {
   std::vector<int> v;
@@ -230,7 +228,7 @@ TEST_CASE(
 
       double scale = 0.0;
       for (int const z : interior)
-        scale = std::max(scale, norm(want[static_cast<std::size_t>(z)]));
+        scale = std::max(scale, vectormag(want[static_cast<std::size_t>(z)]));
       REQUIRE(scale > 0.0);
 
       std::vector<VEC3V_T> got(static_cast<std::size_t>(nparts));
@@ -258,7 +256,7 @@ TEST_CASE(
         for (int const z : real_zones(mesh)) {
           int const g = ranks.d.zones.global_index(r, z);
           worst = std::max(worst,
-              norm(mine[static_cast<std::size_t>(z)] -
+              vectormag(mine[static_cast<std::size_t>(z)] -
                   want[static_cast<std::size_t>(g)]));
           compared += 1;
         }
