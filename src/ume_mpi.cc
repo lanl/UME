@@ -312,7 +312,9 @@ bool read_reference(std::string const &path, Reference &ref) {
 /*! Only the zones this rank holds are checked, because only those are the
     ones it computed.  That the ranks between them cover every zone of the
     serial mesh is what `check_partitions` establishes, so it is not
-    re-established here. */
+    re-established here.  A zone is a mismatch unless its error is known to be
+    within the tolerance, so a NaN gradient is one, and so is every zone if
+    the tolerance itself is a NaN. */
 int compare_reference(Reference const &ref, Mesh const &mesh,
     std::vector<int> const &zgid, VEC3V_T const &zgrad, double const tol,
     std::ostream &os) {
@@ -334,8 +336,14 @@ int compare_reference(Reference const &ref, Mesh const &mesh,
     checked += 1;
     double const err =
         vectormag(zgrad[static_cast<std::size_t>(z)] - it->second);
-    worst = std::max(worst, err);
-    if (err > allowed) {
+    /* A gradient that is not a number is the worst error there is, and both
+       tests are written so that it is one: std::max would drop a NaN and
+       `err > allowed` is false for it, which between them let a run with NaN
+       gradients report a finite worst error and pass.  Once `worst` is a NaN
+       it stays one. */
+    if (std::isnan(err) || err > worst)
+      worst = err;
+    if (!(err <= allowed)) {
       os << "PE" << mesh.mype << " zone " << z << " (global " << gid
          << "): " << zgrad[static_cast<std::size_t>(z)] << " vs. " << it->second
          << ", off by " << err << '\n';

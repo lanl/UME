@@ -16,6 +16,7 @@
 
       point_mesh write <output.ume> [<x>[,<y>,<z>]...]
       point_mesh print <input.ume>
+      point_mesh move <input.ume> <output.ume> <point> <x>[,<y>,<z>]
 
   `write` makes a mesh whose only entities are local points, one per argument,
   at (x, y, z), or at (x, 0, 0) where only <x> is given.  `print` writes one
@@ -23,6 +24,11 @@
   shortest round-trip form.  The scale_mesh tests write a mesh with the first,
   run scale_mesh on it, and read where the stitched copy of each point landed
   with the second.
+
+  `move` copies any mesh with point <point> put at (x, y, z) and nothing else
+  changed.  A coordinate may be `nan` or `inf`: the ume_mpi --compare test
+  moves one point of a partition to NaN, which is the cheapest way to make a
+  kernel compute a gradient that is not a number.
 */
 
 #include "Ume/SOA_Idx_Mesh.hh"
@@ -126,6 +132,54 @@ int print_mesh(char const *const fname) {
   return EXIT_SUCCESS;
 }
 
+int move_point(char const *const in_name, char const *const out_name,
+    std::string_view const index_text, std::string_view const point_text) {
+  int index{};
+  auto const [end, ec] = std::from_chars(
+      index_text.data(), index_text.data() + index_text.size(), index);
+  if (ec != std::errc{} || end != index_text.data() + index_text.size()) {
+    std::cerr << "point_mesh: \"" << index_text << "\" is not a point index\n";
+    return EXIT_FAILURE;
+  }
+  auto const point = parse_point(point_text);
+  if (!point) {
+    std::cerr << "point_mesh: \"" << point_text << "\" is not a point\n";
+    return EXIT_FAILURE;
+  }
+
+  std::ifstream is(in_name, std::ios::binary);
+  if (!is) {
+    std::cerr << "point_mesh: cannot open \"" << in_name << "\" for reading\n";
+    return EXIT_FAILURE;
+  }
+  Ume::SOA_Idx::Mesh mesh;
+  mesh.read(is);
+  if (!is) {
+    std::cerr << "point_mesh: failed reading \"" << in_name << "\"\n";
+    return EXIT_FAILURE;
+  }
+  if (index < 0 || index >= mesh.points.size()) {
+    std::cerr << "point_mesh: \"" << in_name << "\" has no point " << index
+              << "; it has " << mesh.points.size() << '\n';
+    return EXIT_FAILURE;
+  }
+  mesh.ds->access_vec3v("pcoord")[static_cast<std::size_t>(index)] =
+      Ume::SOA_Idx::PtCoord{std::array<double, 3>{*point}};
+
+  std::ofstream os(out_name, std::ios::binary);
+  if (!os) {
+    std::cerr << "point_mesh: cannot open \"" << out_name << "\" for writing\n";
+    return EXIT_FAILURE;
+  }
+  mesh.write(os);
+  os.close();
+  if (!os) {
+    std::cerr << "point_mesh: failed writing \"" << out_name << "\"\n";
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -134,7 +188,11 @@ int main(int argc, char *argv[]) {
     return write_mesh(args[2], args.subspan(3));
   if (args.size() == 3 && std::string_view{args[1]} == "print")
     return print_mesh(args[2]);
+  if (args.size() == 6 && std::string_view{args[1]} == "move")
+    return move_point(args[2], args[3], args[4], args[5]);
   std::cerr << "Usage: point_mesh write <output.ume> [<x>[,<y>,<z>]...]\n"
-               "       point_mesh print <input.ume>\n";
+               "       point_mesh print <input.ume>\n"
+               "       point_mesh move <input.ume> <output.ume> <point> "
+               "<x>[,<y>,<z>]\n";
   return EXIT_FAILURE;
 }

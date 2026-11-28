@@ -1294,6 +1294,47 @@ if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
     WORKING_DIRECTORY ${PARTITION_WORKDIR})
   set_tests_properties(partition_mpi_compare PROPERTIES
     FIXTURES_REQUIRED "parts;zgradref")
+
+  # A gradient that is not a number has to fail the comparison.  `err >
+  # allowed` is false when err is a NaN, so --compare once counted such a zone
+  # as compared, kept its worst error finite and exited 0.  One point of the
+  # one-rank reference partition is moved to NaN, which makes the gradient NaN
+  # in the zones around it, and the binary that wrote the reference from the
+  # intact partition has to refuse the damaged one.  partition_mpi_compare_ref
+  # is the control: the same run on the partition as it was written passes, so
+  # the moved point is the only thing the failure can be about.  Both run
+  # ume_mpi as a singleton, as the ume_mpi tests above do: one rank needs no
+  # launcher, and the exit status is then the driver's own.
+  add_test(NAME partition_nan_point_mesh
+    COMMAND point_mesh move ref.00000.ume nan.00000.ume 0 nan,nan,nan
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_nan_point_gid
+    COMMAND ${CMAKE_COMMAND} -E copy ref.00000.gid nan.00000.gid
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_nan_point_mesh partition_nan_point_gid
+    PROPERTIES FIXTURES_REQUIRED refpart FIXTURES_SETUP nanpart)
+  add_test(NAME partition_mpi_compare_ref
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
+      "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>zgrad.ref"
+      -DSTATUS=0
+      "-DEXPECT=zones compared, worst error [^\r\n]* of "
+      "-DREJECT=off by "
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_compare_ref PROPERTIES
+    FIXTURES_REQUIRED "refpart;zgradref")
+  # glibc prints a NaN with its sign bit, so "-nan" on x86-64.
+  add_test(NAME partition_mpi_compare_nan
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
+      "-DARGS=nan$<SEMICOLON>--compare$<SEMICOLON>zgrad.ref"
+      -DSTATUS=1
+      "-DEXPECT=off by -?nan[\r\n]"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_compare_nan PROPERTIES
+    FIXTURES_REQUIRED "nanpart;zgradref")
 else()
   message(STATUS "Tests: no MPI, so multi-rank tests are not registered")
 endif()
