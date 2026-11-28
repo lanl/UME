@@ -55,6 +55,7 @@
 #ifndef UME_DECOMPOSE_HH
 #define UME_DECOMPOSE_HH 1
 
+#include "Ume/CSR.hh"
 #include "Ume/Partition.hh"
 #include "Ume/SOA_Idx_Mesh.hh"
 #include <vector>

@@ -21,6 +21,7 @@ set(UME_INCLUDE_FILES
   Comm_MPI.hh
   Comm_Neighbors.hh
   Comm_Transport.hh
+  CSR.hh
   DS_Types.hh
   Datastore.hh
   Entity_Field.hh

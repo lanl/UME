@@ -14,6 +14,7 @@
 */
 
 #include "Ume/mesh_audit.hh"
+#include "Ume/CSR.hh"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -958,26 +959,25 @@ void Auditor::derived() {
       zone) rows built above, marking each neighbor once. */
   start("m:z>pz lists the point-sharing zones");
   {
-    auto offsets = [](std::vector<Row<2>> const &rows, int const n) {
-      std::vector<size_t> off(static_cast<size_t>(n) + 1, 0);
-      for (auto const &r : rows)
-        off[static_cast<size_t>(r[0]) + 1] += 1;
-      for (int k = 0; k < n; ++k)
-        off[static_cast<size_t>(k) + 1] += off[static_cast<size_t>(k)];
-      return off;
+    //! The payloads of `rows`, grouped by key
+    auto by_key = [](std::vector<Row<2>> const &rows, int const n) {
+      return build_csr(
+          n, static_cast<int>(rows.size()),
+          [&rows](int const i) { return rows[static_cast<size_t>(i)][0]; },
+          Keep_All{},
+          [&rows](int const i) { return rows[static_cast<size_t>(i)][1]; });
     };
-    std::vector<size_t> const zoff = offsets(zone_corners, zll_);
-    std::vector<size_t> const poff = offsets(point_zones, pll_);
+    CSR const zc = by_key(zone_corners, zll_);
+    CSR const pz = by_key(point_zones, pll_);
     auto const &z2pz = m_.ds->caccess_intrr("m:z>pz");
     std::vector<int> stamp(static_cast<size_t>(zll_), -1);
     for (int z = 0; z < zll_ && !enough(); ++z) {
       int n{0};
-      for (size_t i = zoff[z]; i < zoff[z + 1]; ++i) {
-        int const p = c2p_[zone_corners[i][1]];
+      for (int const c : zc[z]) {
+        int const p = c2p_[c];
         if (p >= pll_)
           continue;
-        for (size_t t = poff[p]; t < poff[p + 1]; ++t) {
-          int const other = point_zones[t][1];
+        for (int const other : pz[p]) {
           if (other != z && stamp[other] != z) {
             stamp[other] = z;
             n += 1;

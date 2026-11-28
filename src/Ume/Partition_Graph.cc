@@ -14,6 +14,7 @@
 */
 
 #include "Ume/Partition_Graph.hh"
+#include "Ume/CSR.hh"
 #include "Ume/VecN.hh"
 #include <algorithm>
 #include <cmath>
@@ -184,23 +185,30 @@ Zone_Graph build_zone_graph(SOA_Idx::Mesh const &mesh, Options const &opt) {
     arcs.push_back({{v2, v1}, w});
   }
   std::ranges::sort(arcs);
-
-  g.xadj.assign(static_cast<std::size_t>(g.nverts) + 1, 0);
-  g.adjncy.reserve(arcs.size());
-  g.adjwgt.reserve(arcs.size());
+  std::size_t m = 0;
   for (std::size_t i = 0; i < arcs.size();) {
     std::size_t j = i;
     int w = 0;
     while (j < arcs.size() && arcs[j].first == arcs[i].first)
       w += arcs[j++].second;
-    g.adjncy.push_back(arcs[i].first.second);
-    g.adjwgt.push_back(w);
-    g.xadj[static_cast<std::size_t>(arcs[i].first.first) + 1] += 1;
+    arcs[m++] = {arcs[i].first, w};
     i = j;
   }
-  for (int v = 0; v < g.nverts; ++v)
-    g.xadj[static_cast<std::size_t>(v) + 1] +=
-        g.xadj[static_cast<std::size_t>(v)];
+  arcs.resize(m);
+
+  /* The merged arcs are sorted by (from, to), so grouping them by `from`
+     leaves each row of `adjncy` ascending. */
+  CSR adj =
+      build_csr(g.nverts, static_cast<int>(arcs.size()), [&arcs](int const i) {
+        return arcs[static_cast<std::size_t>(i)].first.first;
+      });
+  g.xadj = std::move(adj.start);
+  g.adjncy.reserve(arcs.size());
+  g.adjwgt.reserve(arcs.size());
+  for (int const i : adj.value) {
+    g.adjncy.push_back(arcs[static_cast<std::size_t>(i)].first.second);
+    g.adjwgt.push_back(arcs[static_cast<std::size_t>(i)].second);
+  }
   return g;
 }
 

@@ -76,21 +76,21 @@ void sort_unique(Pairs &pairs) {
 }
 
 //! Lay sorted, deduplicated `pairs` out as a rank-major CSR
-/*! Because the input is keyed by global index, a stable pass over it leaves
-    each rank's list in ascending global order -- which is the local index
-    order the whole design rests on. */
+/*! Because the input is keyed by global index, the counting sort leaves each
+    rank's list in ascending global order -- which is the local index order
+    the whole design rests on. */
 void to_csr(Pairs const &pairs, int nparts, std::vector<int> &start,
     std::vector<int> &gid) {
-  start.assign(static_cast<std::size_t>(nparts) + 1, 0);
-  for (auto const &[g, r] : pairs)
-    start[static_cast<std::size_t>(r) + 1] += 1;
-  for (int r = 0; r < nparts; ++r)
-    start[static_cast<std::size_t>(r) + 1] += start[static_cast<std::size_t>(r)];
-
-  gid.resize(pairs.size());
-  std::vector<int> fill(start.begin(), start.end() - 1);
-  for (auto const &[g, r] : pairs)
-    gid[static_cast<std::size_t>(fill[static_cast<std::size_t>(r)]++)] = g;
+  auto rank_of = [&pairs](int const i) {
+    return pairs[static_cast<std::size_t>(i)].second;
+  };
+  auto gid_of = [&pairs](int const i) {
+    return pairs[static_cast<std::size_t>(i)].first;
+  };
+  CSR csr = build_csr(
+      nparts, static_cast<int>(pairs.size()), rank_of, Keep_All{}, gid_of);
+  start = std::move(csr.start);
+  gid = std::move(csr.value);
 }
 
 //! SplitMix64 as a hash of `x`: one step from `x`, on a copy
@@ -155,31 +155,15 @@ public:
       return z;
     };
 
-    start_.assign(static_cast<std::size_t>(nzones) + 1, 0);
-    for (int e = 0; e < n; ++e)
-      if (emask[static_cast<std::size_t>(e)] >= 1)
-        start_[static_cast<std::size_t>(zone_of(e)) + 1] += 1;
-    for (int z = 0; z < nzones; ++z)
-      start_[static_cast<std::size_t>(z) + 1] +=
-          start_[static_cast<std::size_t>(z)];
-
-    elem_.resize(static_cast<std::size_t>(start_.back()));
-    std::vector<int> fill(start_.begin(), start_.end() - 1);
-    for (int e = 0; e < n; ++e)
-      if (emask[static_cast<std::size_t>(e)] >= 1)
-        elem_[static_cast<std::size_t>(
-            fill[static_cast<std::size_t>(zone_of(e))]++)] = e;
+    csr_ = build_csr(nzones, n, zone_of, [&emask](int const e) {
+      return emask[static_cast<std::size_t>(e)] >= 1;
+    });
   }
 
-  std::span<int const> operator[](int z) const {
-    auto const b = static_cast<std::size_t>(start_[static_cast<std::size_t>(z)]);
-    auto const e =
-        static_cast<std::size_t>(start_[static_cast<std::size_t>(z) + 1]);
-    return std::span<int const>{elem_.data() + b, e - b};
-  }
+  std::span<int const> operator[](int z) const { return csr_[z]; }
 
 private:
-  std::vector<int> start_, elem_;
+  CSR csr_;
 };
 
 //! True if any entity of `src` is a ghost

@@ -20,6 +20,7 @@
 */
 
 #include "Ume/Brick_Mesh.hh"
+#include "Ume/CSR.hh"
 #include "Ume/Decompose.hh"
 #include "Ume/Global_Ids.hh"
 #include "Ume/Partition.hh"
@@ -1448,6 +1449,41 @@ TEST_CASE("partition: nparts must be positive", "[partition]") {
     opt.nparts = bad;
     CHECK_THROWS_AS(Part::make("linear")->assign(mesh, opt, z2r),
         std::invalid_argument);
+  }
+}
+
+/* ------------------------------- the CSR --------------------------------- */
+
+TEST_CASE("csr: items are grouped by key in item order", "[partition]") {
+  /* Every table a decomposition rests on -- which ranks hold a point, which
+     sides are on a face -- is built by this one counting sort, and the local
+     index order rests on its rows coming out in item order. */
+  std::vector<int> const key{2, 0, 5, 2, -1, 0, 2, 9};
+  CSR const csr = build_csr(3, static_cast<int>(key.size()),
+      [&key](int const i) { return key[static_cast<std::size_t>(i)]; });
+
+  REQUIRE(csr.nrows() == 3);
+  REQUIRE(csr.start == std::vector<int>{0, 2, 2, 5});
+  REQUIRE(csr.value == std::vector<int>{1, 5, 0, 3, 6});
+  CHECK(std::ranges::equal(csr[0], std::vector<int>{1, 5}));
+  CHECK(csr[1].empty());
+  CHECK(std::ranges::equal(csr[2], std::vector<int>{0, 3, 6}));
+
+  SECTION("a keep predicate and a value function are honoured") {
+    CSR const odd = build_csr(
+        3, static_cast<int>(key.size()),
+        [&key](int const i) { return key[static_cast<std::size_t>(i)]; },
+        [](int const i) { return i % 2 == 1; },
+        [](int const i) { return 10 * i; });
+    REQUIRE(odd.start == std::vector<int>{0, 2, 2, 3});
+    REQUIRE(odd.value == std::vector<int>{10, 50, 30});
+  }
+
+  SECTION("an empty table is still well formed") {
+    CSR const none = build_csr(0, 0, [](int) { return 0; });
+    REQUIRE(none.nrows() == 0);
+    REQUIRE(none.start == std::vector<int>{0});
+    REQUIRE(none.value.empty());
   }
 }
 

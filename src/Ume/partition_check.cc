@@ -14,6 +14,7 @@
 */
 
 #include "Ume/partition_check.hh"
+#include "Ume/CSR.hh"
 #include <algorithm>
 #include <array>
 #include <ostream>
@@ -145,31 +146,18 @@ private:
       *a2z_;
   std::vector<short> const *smask_;
   std::array<int, NKINDS> n_;
-  //! face -> the real sides on it, and zone -> its corners, as CSR
-  std::vector<int> fstart_, fsides_, zstart_, zcorners_;
+  //! face -> the real sides on it, and zone -> its corners
+  CSR fsides_, zcorners_;
 };
 
-//! Group `key[i]` -> `i` into a CSR over `nkeys` keys, for `i` in `[0, n)`
+//! Group `key[i]` -> `i` over `nkeys` keys, for `i` in `[0, n)`
+/*! An out-of-range key is dropped: that is `mesh_audit`'s finding, not this
+    file's. */
 template <class Keep>
-void group_by(INTV const &key, int const n, int const nkeys, Keep const &keep,
-    std::vector<int> &start, std::vector<int> &value) {
-  start.assign(static_cast<std::size_t>(nkeys) + 1, 0);
-  auto usable = [&](int const i) {
-    return keep(i) && key[static_cast<std::size_t>(i)] >= 0 &&
-        key[static_cast<std::size_t>(i)] < nkeys;
-  };
-  for (int i = 0; i < n; ++i)
-    if (usable(i))
-      start[static_cast<std::size_t>(key[static_cast<std::size_t>(i)]) + 1] += 1;
-  for (int k = 0; k < nkeys; ++k)
-    start[static_cast<std::size_t>(k) + 1] += start[static_cast<std::size_t>(k)];
-  value.resize(static_cast<std::size_t>(start.back()));
-  std::vector<int> fill(start.begin(), start.end() - 1);
-  for (int i = 0; i < n; ++i)
-    if (usable(i))
-      value[static_cast<std::size_t>(
-          fill[static_cast<std::size_t>(key[static_cast<std::size_t>(i)])]++)] =
-          i;
+CSR group_by(INTV const &key, int const n, int const nkeys, Keep const &keep) {
+  return build_csr(
+      nkeys, n,
+      [&key](int const i) { return key[static_cast<std::size_t>(i)]; }, keep);
 }
 
 Identity::Identity(Mesh const &m)
@@ -190,13 +178,12 @@ Identity::Identity(Mesh const &m)
      same answer -- and so does the serial mesh, where both rings are present
      and their union is the same set of points.  Phantom sides are left out
      for the same reason on every mesh, so they cancel. */
-  group_by(*s2f_, n_[SIDE], n_[FACE],
-      [this](int const s) { return (*smask_)[static_cast<std::size_t>(s)] >= 1; },
-      fstart_, fsides_);
+  fsides_ = group_by(*s2f_, n_[SIDE], n_[FACE], [this](int const s) {
+    return (*smask_)[static_cast<std::size_t>(s)] >= 1;
+  });
 
   /* Ghost corners are kept: they are how a ghost zone is identified at all. */
-  group_by(
-      *c2z_, n_[CORNER], n_[ZONE], [](int) { return true; }, zstart_, zcorners_);
+  zcorners_ = group_by(*c2z_, n_[CORNER], n_[ZONE], Keep_All{});
 }
 
 //! Put a point set in the canonical form the comparisons assume
@@ -209,9 +196,8 @@ Point_Set Identity::face_points(int const f) const {
   Point_Set out;
   if (f < 0 || f >= n_[FACE])
     return out;
-  for (int j = fstart_[static_cast<std::size_t>(f)];
-      j < fstart_[static_cast<std::size_t>(f) + 1]; ++j) {
-    auto const s = static_cast<std::size_t>(fsides_[static_cast<std::size_t>(j)]);
+  for (int const side : fsides_[f]) {
+    auto const s = static_cast<std::size_t>(side);
     int const p[2] = {(*s2p1_)[s], (*s2p2_)[s]};
     for (int const q : p) {
       if (q < 0 || q >= n_[POINT])
@@ -227,10 +213,8 @@ Point_Set Identity::zone_points(int const z) const {
   Point_Set out;
   if (z < 0 || z >= n_[ZONE])
     return out;
-  for (int j = zstart_[static_cast<std::size_t>(z)];
-      j < zstart_[static_cast<std::size_t>(z) + 1]; ++j) {
-    int const q =
-        (*c2p_)[static_cast<std::size_t>(zcorners_[static_cast<std::size_t>(j)])];
+  for (int const c : zcorners_[z]) {
+    int const q = (*c2p_)[static_cast<std::size_t>(c)];
     if (q < 0 || q >= n_[POINT])
       return Point_Set{};
     out.push_back((*pc_)[static_cast<std::size_t>(q)]);
