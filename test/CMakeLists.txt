@@ -1138,6 +1138,15 @@ add_test(NAME partition_audit_all
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
 set_tests_properties(partition_audit_all PROPERTIES FIXTURES_REQUIRED parts)
 
+# The flag is recognized wherever it sits among the file names.  Before this
+# was so, `ume_serial part.00000.ume --audit` opened "--audit" as a mesh.
+add_test(NAME partition_audit_flag_last
+  COMMAND ume_serial part.00000.ume part.00001.ume part.00002.ume --audit
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_audit_flag_last PROPERTIES
+  FIXTURES_REQUIRED parts
+  PASS_REGULAR_EXPRESSION "Cross-rank check\n")
+
 #############################################################################
 # Reference meshes
 #############################################################################

@@ -43,13 +43,20 @@ int main(int argc, char *argv[]) {
      silently skip the audit and then try to open "--audit" as a mesh. */
   Ume::initialize(argc, argv);
 
+  /* The flag may sit anywhere among the file names: `ume_serial a.ume --audit`
+     is as clear a request as `ume_serial --audit a.ume`, and treating the
+     flag as a file to open would only say "Unable to open file --audit".
+     Drop every occurrence so read_meshes() sees only file names. */
   bool audit_only{false};
-  if (argc > 1 && std::strcmp(argv[1], "--audit") == 0) {
-    audit_only = true;
-    /* Drop the flag so read_meshes() sees only file names. */
-    for (int i = 1; i < argc - 1; ++i)
-      argv[i] = argv[i + 1];
-    --argc;
+  {
+    int kept = 1;
+    for (int i = 1; i < argc; ++i) {
+      if (std::strcmp(argv[i], "--audit") == 0)
+        audit_only = true;
+      else
+        argv[kept++] = argv[i];
+    }
+    argc = kept;
   }
   if (argc == 1) {
     std::cerr << "Usage: ume_serial [--audit] <ume file>+" << std::endl;
