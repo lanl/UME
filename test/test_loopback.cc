@@ -39,6 +39,7 @@
 #include "Ume/gradient.hh"
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -288,6 +289,33 @@ TEST_CASE("loopback: a rank that leaves an exchange is reported, not hung",
     ranks[r].points.gathscat(Ume::Comm::Op::SUM, f);
   }),
       std::runtime_error);
+}
+
+TEST_CASE("loopback: a rank that skips an exchange nobody needed it for is "
+          "still reported",
+    "[loopback]") {
+  /* The quiet version of the failure above.  Rank 1 returns without
+     exchanging, but ranks 0 and 2 only ever talk to each other: the round
+     completes without rank 1, nothing it was supposed to send is missed, and
+     the data really does arrive.  The collective was still not collective,
+     and `run` has to say so from the exchange counts alone. */
+  Group group(3);
+  std::vector<int> got(3, -1);
+  auto body = [&](int const r) {
+    if (r == 1)
+      return;
+    Ume::Comm::Neighbors const peer{{r == 0 ? 2 : 0, {0}}};
+    Ume::Comm::Buffers<INTV_T> sends(peer), recvs(peer);
+    sends.buf[0] = 10 + r;
+    group[r].exchange(sends, recvs);
+    got[static_cast<std::size_t>(r)] = recvs.buf[0];
+  };
+  CHECK_THROWS_WITH(group.run(body),
+      Catch::Matchers::ContainsSubstring(
+          "rank 1 returned after 0 exchange(s) while rank 0 and rank 2 "
+          "went on to 1"));
+  CHECK(got[0] == 12);
+  CHECK(got[2] == 10);
 }
 
 TEST_CASE("loopback: what a body throws comes out of run", "[loopback]") {

@@ -46,6 +46,18 @@ char const *tag_name(int const tag) {
   }
 }
 
+//! "rank 0", "rank 0 and rank 2", "rank 0, rank 2 and rank 3"
+std::string rank_list(std::vector<int> const &ranks) {
+  std::ostringstream os;
+  std::size_t const n = ranks.size();
+  for (std::size_t i = 0; i < n; ++i) {
+    if (i > 0)
+      os << (i + 1 == n ? " and " : ", ");
+    os << "rank " << ranks[i];
+  }
+  return os.str();
+}
+
 } // namespace
 
 //! The cooperative scheduler shared by every rank of one Group
@@ -66,6 +78,7 @@ struct Loopback::Group::State {
   int nposted{0}; //!< ranks waiting in the exchange now being assembled
   std::vector<char> live, posted;
   std::vector<Post> post;
+  std::vector<int> rounds; //!< exchanges each rank has posted so far
   std::vector<std::exception_ptr> err;
   //! Every way the ranks failed to agree about what they were exchanging
   std::vector<std::string> complaints;
@@ -193,6 +206,7 @@ void Loopback::rendezvous(int const tag, void const *sends, void *recvs) {
       Group::State::Post{tag, sends, recvs};
   s.posted[static_cast<std::size_t>(rank_)] = 1;
   ++s.nposted;
+  ++s.rounds[static_cast<std::size_t>(rank_)];
 
   /* The rank that completes the set does every copy: it is the only one that
      knows the set is complete, and it can reach every other rank's buffers. */
@@ -240,6 +254,7 @@ Loopback::Group::Group(int const nranks) : state_{std::make_unique<State>()} {
   s.live.assign(static_cast<std::size_t>(nranks), 0);
   s.posted.assign(static_cast<std::size_t>(nranks), 0);
   s.post.assign(static_cast<std::size_t>(nranks), State::Post{});
+  s.rounds.assign(static_cast<std::size_t>(nranks), 0);
   s.err.assign(static_cast<std::size_t>(nranks), std::exception_ptr{});
 }
 
@@ -261,6 +276,7 @@ void Loopback::Group::run(std::function<void(int)> const &body) {
       throw std::logic_error("Comm::Loopback::Group::run is not reentrant");
     std::fill(s.live.begin(), s.live.end(), char{1});
     std::fill(s.posted.begin(), s.posted.end(), char{0});
+    std::fill(s.rounds.begin(), s.rounds.end(), 0);
     std::fill(s.err.begin(), s.err.end(), std::exception_ptr{});
     s.complaints.clear();
     s.nlive = n;
@@ -289,15 +305,13 @@ void Loopback::Group::run(std::function<void(int)> const &body) {
       s.live[static_cast<std::size_t>(r)] = 0;
       --s.nlive;
       /* Every rank still running is waiting in an exchange this one was
-         supposed to join, and will wait forever.  Saying so and releasing them
-         is the difference between a reported failure and a hung test. */
-      if (s.nlive > 0 && s.nposted == s.nlive) {
-        std::ostringstream os;
-        os << "rank " << r << " returned while " << s.nposted
-           << " other rank(s) were waiting in an exchange";
-        s.complaints.push_back(os.str());
+         supposed to join, and will wait forever.  Releasing them is the
+         difference between a reported failure and a hung test; the report
+         itself is made after the join, from `rounds`, because a rank that
+         returns early when the others are *not* all waiting leaves no trace
+         here and must be caught the same way. */
+      if (s.nlive > 0 && s.nposted == s.nlive)
         s.finish_round();
-      }
       s.hand_off();
     });
   }
@@ -312,9 +326,32 @@ void Loopback::Group::run(std::function<void(int)> const &body) {
     if (s.err[static_cast<std::size_t>(r)])
       std::rethrow_exception(s.err[static_cast<std::size_t>(r)]);
 
-  if (!s.complaints.empty()) {
+  /* `exchange` is collective, so every rank must have posted the same number
+     of them.  A rank that stopped short is the cause of whatever the rounds
+     after it complained about, so it is reported first -- and it is reported
+     even when those rounds completed without complaint, because the ranks
+     that went on may simply not have listed it among their remotes. */
+  int const most = *std::max_element(s.rounds.begin(), s.rounds.end());
+  std::vector<int> longest;
+  for (int r = 0; r < n; ++r)
+    if (s.rounds[static_cast<std::size_t>(r)] == most)
+      longest.push_back(r);
+  std::vector<std::string> early;
+  for (int r = 0; r < n; ++r) {
+    int const k = s.rounds[static_cast<std::size_t>(r)];
+    if (k == most)
+      continue;
     std::ostringstream os;
-    os << "Comm::Loopback: the ranks did not agree on what to exchange:";
+    os << "rank " << r << " returned after " << k << " exchange(s) while "
+       << rank_list(longest) << " went on to " << most;
+    early.push_back(os.str());
+  }
+
+  if (!early.empty() || !s.complaints.empty()) {
+    std::ostringstream os;
+    os << "Comm::Loopback: the ranks did not make the same exchanges:";
+    for (std::string const &c : early)
+      os << "\n  " << c;
     for (std::string const &c : s.complaints)
       os << "\n  " << c;
     throw std::runtime_error(os.str());

@@ -45,7 +45,10 @@
   - **`exchange` is collective**, exactly as it is under MPI: every rank must
     make the same sequence of calls.  A rank that returns early, or that throws
     while the others are waiting, is reported rather than allowed to hang the
-    run -- `run()` throws instead.
+    run -- `run()` throws instead.  The early return is caught by count, not
+    by consequence: `run()` compares the number of exchanges each rank made,
+    so a rank that drops out is reported even if the rounds it missed were
+    completed by ranks that never expected anything from it.
   - **Assertions belong on the main thread.**  Bodies run one at a time, but
     they are still not the thread `run()` was called on; record per-rank
     results and check them after `run()` returns.
@@ -117,9 +120,11 @@ public:
   /*! Bodies run one at a time and interleave only where they communicate.
 
       Throws whatever a body threw -- the lowest-numbered rank's, if more than
-      one did -- after every thread has been joined.  Throws
-      `std::runtime_error` if the ranks disagreed about what to exchange, and
-      `std::logic_error` if called from inside a body. */
+      one did -- after every thread has been joined.  Otherwise throws
+      `std::runtime_error` if any rank returned having made fewer exchanges
+      than the others, or if the ranks of an exchange disagreed about what
+      they were exchanging; and `std::logic_error` if called from inside a
+      body. */
   void run(std::function<void(int)> const &body);
 
 private:
