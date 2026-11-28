@@ -618,9 +618,16 @@ if(TARGET ume_mpi)
     COMMAND write_zone_mask_mesh --drop-last=10
       truncated.00000.ume 1 1 -1 -1
     WORKING_DIRECTORY ${_zone_mask_dir})
+  # The lower-interior mesh with two interior points that no corner touches:
+  # both point gradients divide zero by a zero volume there, so both are NaN.
+  add_test(NAME ume_mpi_write_nan_gradient_mesh
+    COMMAND write_zone_mask_mesh --interior-points=2
+      nan-gradient.00000.ume 1 1 -1 -1
+    WORKING_DIRECTORY ${_zone_mask_dir})
   set_tests_properties(
     ume_mpi_write_no_zone_mesh ume_mpi_write_lower_interior_mesh
-    ume_mpi_write_long_basename_mesh ume_mpi_write_truncated_mesh PROPERTIES
+    ume_mpi_write_long_basename_mesh ume_mpi_write_truncated_mesh
+    ume_mpi_write_nan_gradient_mesh PROPERTIES
     FIXTURES_SETUP ume_mpi_zone_mask_meshes)
 
   add_test(NAME ume_mpi_no_interior_zone
@@ -629,12 +636,32 @@ if(TARGET ume_mpi)
       "-DEXPECT=Transport::abort: .*ume_mpi cannot run an over-decomposed mesh"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
+  # Also the control for ume_mpi_nan_gradient_reported below: its gradients
+  # are finite and equal, so the compare has nothing to report.  Through
+  # check_exit_status.cmake for the REJECT, which check_ume_mpi_startup.cmake
+  # does not have.
   add_test(NAME ume_mpi_interior_zones_in_lower_half
     COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
       -DARGS=lower-interior
-      -DEXPECT_SUCCESS=ON
+      -DSTATUS=0
       "-DEXPECT=Checking gradient result.*Done\\."
-      ${_ume_mpi_check}
+      "-DREJECT=[pz]grad != [pz]grad_invert"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  # A gradient that is NaN has to be reported as a mismatch.  The compare
+  # tested `difference > tol`, which is false for a NaN, and printed nothing
+  # for the one result it most needed to show.  The mismatch is printed, not
+  # fatal: ume_mpi still exits 0.  "-nan" as well as "nan", since x86-64
+  # prints 0.0/0.0 with its sign bit set.
+  set(_nan_vec3 "<-?nan, -?nan, -?nan>")
+  add_test(NAME ume_mpi_nan_gradient_reported
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
+      -DARGS=nan-gradient
+      -DSTATUS=0
+      "-DEXPECT=PE0 pgrad != pgrad_invert P0 1: ${_nan_vec3} vs\\. ${_nan_vec3}.*Done\\."
+      ${_exit_status_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_long_basename
     COMMAND ${CMAKE_COMMAND}
@@ -700,7 +727,7 @@ if(TARGET ume_mpi)
     WORKING_DIRECTORY ${_zone_mask_dir})
   set_tests_properties(
     ume_mpi_no_interior_zone ume_mpi_interior_zones_in_lower_half
-    ume_mpi_long_basename ume_mpi_truncated_mesh
+    ume_mpi_nan_gradient_reported ume_mpi_long_basename ume_mpi_truncated_mesh
     ume_mpi_negative_iteration_count ume_mpi_trailing_garbage_iteration_count
     ume_mpi_iteration_count ume_mpi_missing_iteration_count
     ume_mpi_unknown_argument ume_mpi_argument_after_iteration_count PROPERTIES

@@ -13,13 +13,20 @@
   \file write_zone_mask_mesh.cc
 
   Writes a single-rank Ume binary mesh that has local zones with the masks
-  given on the command line and no other entities:
+  given on the command line and, unless --interior-points asks for points, no
+  other entities:
 
-      write_zone_mask_mesh [--drop-last=<bytes>] <output.ume> [<zone mask>...]
+      write_zone_mask_mesh [--interior-points=<count>] [--drop-last=<bytes>]
+          <output.ume> [<zone mask>...]
 
   With no masks the mesh is empty, as a rank of an over-decomposed mesh is.
   The ume_mpi tests use these to place the interior zones (mask >= 1) where the
   driver's choice of a zone to seed its gradient has to find them.
+
+  --interior-points adds that many local points with mask 1 (interior) and no
+  corners, so nothing contributes to their control volume: a gradient divides
+  zero by zero there, and the ume_mpi test of a NaN gradient reads it.  Without
+  it the mesh has no points.
 
   --drop-last cuts that many bytes off the end of the file once it is written,
   for the tests of a truncated mesh file.
@@ -27,6 +34,7 @@
 
 #include "Ume/SOA_Idx_Mesh.hh"
 #include <charconv>
+#include <concepts>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -50,9 +58,10 @@ std::optional<short> parse_mask(std::string_view const text) {
   return value;
 }
 
-/* The byte count in `text`, or nothing if it is not entirely one. */
-std::optional<std::uintmax_t> parse_count(std::string_view const text) {
-  std::uintmax_t value{};
+/* The count in `text`, or nothing if it is not entirely a `Count`. */
+template <std::integral Count>
+std::optional<Count> parse_count(std::string_view const text) {
+  Count value{};
   auto const [end, ec] =
       std::from_chars(text.data(), text.data() + text.size(), value);
   if (ec != std::errc{} || end != text.data() + text.size())
@@ -65,23 +74,38 @@ std::optional<std::uintmax_t> parse_count(std::string_view const text) {
 int main(int argc, char *argv[]) {
   std::span<char *const> args(argv, static_cast<std::size_t>(argc));
   std::uintmax_t drop_last{0};
+  int interior_points{0};
   constexpr std::string_view drop_last_flag{"--drop-last="};
-  if (args.size() >= 2 &&
-      std::string_view{args[1]}.starts_with(drop_last_flag)) {
-    std::string_view const text =
-        std::string_view{args[1]}.substr(drop_last_flag.size());
-    auto const count = parse_count(text);
-    if (!count) {
-      std::cerr << "write_zone_mask_mesh: \"" << text
-                << "\" is not a byte count\n";
+  constexpr std::string_view interior_points_flag{"--interior-points="};
+  while (args.size() >= 2 && std::string_view{args[1]}.starts_with("--")) {
+    std::string_view const arg{args[1]};
+    if (arg.starts_with(drop_last_flag)) {
+      std::string_view const text = arg.substr(drop_last_flag.size());
+      auto const count = parse_count<std::uintmax_t>(text);
+      if (!count) {
+        std::cerr << "write_zone_mask_mesh: \"" << text
+                  << "\" is not a byte count\n";
+        return EXIT_FAILURE;
+      }
+      drop_last = *count;
+    } else if (arg.starts_with(interior_points_flag)) {
+      std::string_view const text = arg.substr(interior_points_flag.size());
+      auto const count = parse_count<int>(text);
+      if (!count || *count < 0) {
+        std::cerr << "write_zone_mask_mesh: \"" << text
+                  << "\" is not a point count\n";
+        return EXIT_FAILURE;
+      }
+      interior_points = *count;
+    } else {
+      std::cerr << "write_zone_mask_mesh: unknown option \"" << arg << "\"\n";
       return EXIT_FAILURE;
     }
-    drop_last = *count;
     args = args.subspan(1);
   }
   if (args.size() < 2) {
-    std::cerr << "Usage: write_zone_mask_mesh [--drop-last=<bytes>] "
-                 "<output.ume> [<zone mask>...]\n";
+    std::cerr << "Usage: write_zone_mask_mesh [--interior-points=<count>] "
+                 "[--drop-last=<bytes>] <output.ume> [<zone mask>...]\n";
     return EXIT_FAILURE;
   }
 
@@ -102,10 +126,12 @@ int main(int argc, char *argv[]) {
   mesh.numpe = 1;
   mesh.geo = Ume::SOA_Idx::Mesh::CARTESIAN;
   mesh.dump_iotas = false;
-  Ume::SOA_Idx::Entity *const empty[] = {&mesh.points, &mesh.edges, &mesh.faces,
-      &mesh.sides, &mesh.corners, &mesh.iotas};
+  Ume::SOA_Idx::Entity *const empty[] = {
+      &mesh.edges, &mesh.faces, &mesh.sides, &mesh.corners, &mesh.iotas};
   for (Ume::SOA_Idx::Entity *const e : empty)
     e->resize(0, 0, 0);
+  mesh.points.resize(interior_points, interior_points, 0);
+  mesh.points.mask.assign(static_cast<std::size_t>(interior_points), 1);
   int const nzones = static_cast<int>(masks.size());
   mesh.zones.resize(nzones, nzones, 0);
   mesh.zones.mask = masks;

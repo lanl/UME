@@ -405,16 +405,20 @@ void check_gradzatz_diffs(Mesh const &mesh, int const &centered_zone_index,
 }
 
 /* Print each element of `entity` whose two gradients differ by more than `tol`
-   in the L2 norm.  Any one component off by more than `tol` puts the norm past
-   it, so a component-wise test would add nothing.  A NaN difference compares
-   false and is not reported. */
+   in the L2 norm, or where either holds a NaN.  Any one component off by more
+   than `tol` puts the norm past it, so a component-wise test would add nothing.
+   A NaN makes the norm NaN, and every comparison with a NaN is false: the test
+   is `!(norm <= tol)` rather than `norm > tol` so that a NaN is reported, since
+   a kernel that produced one is the result this check most has to show.  The
+   early return does not hide one either: a NaN compares unequal to itself, so
+   two gradient vectors holding one are never `==`. */
 void report_gradient_mismatches(int const mype,
     Ume::SOA_Idx::Entity const &entity, char const tag, std::string_view label,
     VEC3V_T const &grad, VEC3V_T const &grad_invert, double const tol) {
   if (grad == grad_invert)
     return;
   for (int i = 0; i < entity.size(); ++i) {
-    if (Ume::vectormag(grad[i] - grad_invert[i]) > tol) {
+    if (!(Ume::vectormag(grad[i] - grad_invert[i]) <= tol)) {
       std::cout << "PE" << mype << ' ' << label << ' ' << tag << i << ' '
                 << entity.mask[i] << ": " << grad[i] << " vs. "
                 << grad_invert[i] << '\n';
