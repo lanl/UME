@@ -13,11 +13,13 @@
 \file Ume/utils.hh
 */
 
+#include <charconv>
 #include <istream>
 #include <limits>
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #ifndef UME_UTILS_HH
@@ -116,6 +118,17 @@ inline std::string rtrim(const std::string &s) {
 }
 
 inline std::string trim(const std::string &s) { return rtrim(ltrim(s)); }
+
+//! Parse the whole of `text` as a number into `out`
+/*! True only if every character was consumed: "12x" and " 12" are both
+    rejected.  The drivers share this so that one command line is read one
+    way; what to say about a bad value is each driver's own business. */
+template <typename T>
+[[nodiscard]] bool parse_number(std::string_view const text, T &out) {
+  auto const last = text.data() + text.size();
+  auto const [ptr, ec] = std::from_chars(text.data(), last, out);
+  return ec == std::errc{} && ptr == last;
+}
 
 //! The partition file name "<basename>.<pe>.ume", pe zero-filled to five digits
 std::string mesh_filename(std::string_view basename, int pe);

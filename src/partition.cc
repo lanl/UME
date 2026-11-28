@@ -17,15 +17,15 @@
   split actually means.
 */
 
+#include "Ume/Partition.hh"
 #include "Ume/Decompose.hh"
 #include "Ume/Global_Ids.hh"
-#include "Ume/Partition.hh"
 #include "Ume/Partition_Metrics.hh"
 #include "Ume/Partition_Reorder.hh"
 #include "Ume/mesh_audit.hh"
 #include "Ume/partition_check.hh"
 #include "Ume/process_mgmt.hh"
-#include <charconv>
+#include "Ume/utils.hh"
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -86,11 +86,10 @@ Options:
 )";
 }
 
+//! Parse `text` into `out`, exiting with a message on failure
 template <typename T>
 void parse(std::string_view text, T &out, char const *what) {
-  auto const last = text.data() + text.size();
-  auto const [ptr, ec] = std::from_chars(text.data(), last, out);
-  if (ec != std::errc{} || ptr != last) {
+  if (!Ume::parse_number(text, out)) {
     std::cerr << "ume_partition: bad value for " << what << ": \"" << text
               << "\"\n";
     std::exit(2);

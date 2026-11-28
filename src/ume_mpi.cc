@@ -57,7 +57,6 @@
 #include "Ume/utils.hh"
 #include <algorithm>
 #include <cassert>
-#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -66,7 +65,6 @@
 #include <map>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 using Mesh = Ume::SOA_Idx::Mesh;
@@ -115,12 +113,6 @@ Options:
 )";
 }
 
-template <typename T> bool parse(std::string_view text, T &out) {
-  auto const last = text.data() + text.size();
-  auto const [ptr, ec] = std::from_chars(text.data(), last, out);
-  return ec == std::errc{} && ptr == last;
-}
-
 //! What reading the command line turned out to mean
 /*! Nothing here may std::exit(): MPI is already up by the time the command
     line is read, and MPI_Finalize() is reached only by returning to main and
@@ -161,7 +153,7 @@ Parse parse_args(int argc, char *argv[], int mype, int numpe, Options &opt) {
       /* from_chars into a size_t refuses a sign, so "-1" is an error rather
          than SIZE_MAX iterations, and the whole argument has to be the
          number. */
-      if (!parse(v, opt.iterations))
+      if (!Ume::parse_number(v, opt.iterations))
         return fail("the iteration count after -i has to be a non-negative "
                     "integer, got \"",
             v, '"');
@@ -179,7 +171,7 @@ Parse parse_args(int argc, char *argv[], int mype, int numpe, Options &opt) {
       char const *const v = next();
       if (!v)
         return fail("--tol needs a tolerance");
-      if (!parse(v, opt.tol))
+      if (!Ume::parse_number(v, opt.tol))
         return fail(
             "the tolerance after --tol has to be a number, got \"", v, '"');
     } else if (arg.starts_with("-") && arg.size() > 1) {

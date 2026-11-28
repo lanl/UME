@@ -18,7 +18,7 @@
 
 #include "Ume/Brick_Mesh.hh"
 #include "Ume/process_mgmt.hh"
-#include <charconv>
+#include "Ume/utils.hh"
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -60,9 +60,7 @@ Options:
 //! Parse `text` into `out`, exiting with a message on failure
 template <typename T>
 void parse(std::string_view text, T &out, char const *what) {
-  auto const last = text.data() + text.size();
-  auto const [ptr, ec] = std::from_chars(text.data(), last, out);
-  if (ec != std::errc{} || ptr != last) {
+  if (!Ume::parse_number(text, out)) {
     std::cerr << "gen_brick: bad value for " << what << ": \"" << text
               << "\"\n";
     std::exit(2);
