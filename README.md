@@ -19,6 +19,12 @@ C++20. The basic steps for building UME are:
   2. Do a cmake configuration step; 
   3. Build the libraries and executables.
 
+UME uses the C++20 `<format>` header, so it needs GCC 13 or later,
+or Clang 17 or later. Clang on Linux uses the system's libstdc++,
+which then has to come from GCC 13 or later as well. CI builds UME
+with ubuntu-24.04's g++ 13, and with clang++ against that runner's
+libstdc++.
+
 The primary product of UME is a library and header files, as well as
 some example driver executables.
 
