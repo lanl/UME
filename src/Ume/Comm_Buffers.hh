@@ -30,9 +30,6 @@ namespace Comm {
 enum class Op { OVERWRITE, MAX, MIN, SUM };
 
 //! Write `val` into the buffer, returning the position after it
-/*! The return value is the buffer cursor, and it has to advance by the whole
-    element: `unpack` below advances by `elem_len`, so a `pack` that does not
-    would write every element of a multi-component field over the first one. */
 template <class DST, class OutputIt>
 OutputIt pack(DST const &val, OutputIt d_first) {
   if constexpr (std::is_scalar_v<DST>) {

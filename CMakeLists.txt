@@ -37,9 +37,6 @@ include(pkgs/libunwindSupport)
 
 add_subdirectory(src)
 
-# After src/, so that test/ can gate on the targets it builds and on the
-# variables the pkgs/ modules above set.  Both are invisible from inside a
-# pkgs/ module, where this used to live.
 if(USE_CATCH2)
   add_subdirectory(test)
 endif()

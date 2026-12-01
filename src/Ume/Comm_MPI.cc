@@ -42,7 +42,6 @@ void MPI::set_virtual_rank(int const virtual_rank) {
   use_virtual_ranks_ = true;
   std::vector<int> r2v(numpe_, -1);
   r2v[rank_] = virtual_rank;
-  // One int from each rank; the count is per rank, not the total.
   MPI_Allgather(
       MPI_IN_PLACE, 1, MPI_INT, r2v.data(), 1, MPI_INT, MPI_COMM_WORLD);
   for (int i = 0; i < numpe_; ++i) {
