@@ -134,9 +134,11 @@ set(_exit_status_check
 
 # scale_mesh driver tests
 
-# Each failure below has to exit 1 as well as say why, so each runs through
-# check_exit_status.cmake: under a pass expression ctest ignores the exit
-# status, and a scale_mesh that printed the message and exited 0 passed.
+# Each failure below has to exit 1 as well as say why, and each success and
+# each read-back of its output has to exit 0 as well as print what it should,
+# so each runs through check_exit_status.cmake: under a pass expression ctest
+# ignores the exit status, and a scale_mesh that printed the message and exited
+# 0, or printed "Done." and exited 1, passed.
 
 # A basename with no partition file behind it has to stop scale_mesh before it
 # reads the unopened stream as a mesh.  "Aborting." is printed only on the
@@ -196,11 +198,15 @@ set_tests_properties(scale_mesh_truncated_mesh PROPERTIES
   FIXTURES_REQUIRED scale_mesh_truncated_input
   TIMEOUT 90)
 add_test(NAME scale_mesh_intact_mesh
-  COMMAND scale_mesh ${_scale_mesh_dir}/intact 1)
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:scale_mesh>
+    "-DARGS=${_scale_mesh_dir}/intact$<SEMICOLON>1"
+    -DSTATUS=0
+    "-DEXPECT=Done\\."
+    "-DREJECT=Aborting\\."
+    ${_exit_status_check})
 set_tests_properties(scale_mesh_intact_mesh PROPERTIES
   FIXTURES_REQUIRED scale_mesh_intact_input
-  PASS_REGULAR_EXPRESSION "Done\\."
-  FAIL_REGULAR_EXPRESSION "Aborting\\."
   TIMEOUT 90)
 
 # An output file that opens but cannot be written, as on a full disk, has to
@@ -272,10 +278,14 @@ function(add_scale_mesh_stitch_test name expected)
     FIXTURES_SETUP scale_mesh_${name}_output
     TIMEOUT 90)
   add_test(NAME scale_mesh_stitched_${name}_points
-    COMMAND point_mesh print ${_output})
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:point_mesh>
+      "-DARGS=print$<SEMICOLON>${_output}"
+      -DSTATUS=0
+      "-DEXPECT=^${expected}$"
+      ${_exit_status_check})
   set_tests_properties(scale_mesh_stitched_${name}_points PROPERTIES
-    FIXTURES_REQUIRED scale_mesh_${name}_output
-    PASS_REGULAR_EXPRESSION "^${expected}$")
+    FIXTURES_REQUIRED scale_mesh_${name}_output)
 endfunction()
 
 set(_p "[\r\n]+point")
@@ -361,18 +371,26 @@ set_tests_properties(
   scale_mesh_write_entity_mesh scale_mesh_remove_entity_output PROPERTIES
   FIXTURES_SETUP scale_mesh_entity_input)
 add_test(NAME scale_mesh_stitch_entities
-  COMMAND scale_mesh ${_scale_mesh_dir}/entities 2)
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:scale_mesh>
+    "-DARGS=${_scale_mesh_dir}/entities$<SEMICOLON>2"
+    -DSTATUS=0
+    "-DEXPECT=Done\\."
+    "-DREJECT=Aborting\\."
+    ${_exit_status_check})
 set_tests_properties(scale_mesh_stitch_entities PROPERTIES
   FIXTURES_REQUIRED scale_mesh_entity_input
   FIXTURES_SETUP scale_mesh_entity_output
-  PASS_REGULAR_EXPRESSION "Done\\."
-  FAIL_REGULAR_EXPRESSION "Aborting\\."
   TIMEOUT 90)
 add_test(NAME scale_mesh_stitched_entities
-  COMMAND entity_mesh print ${_entity_output})
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:entity_mesh>
+    "-DARGS=print$<SEMICOLON>${_entity_output}"
+    -DSTATUS=0
+    "-DEXPECT=^${_entity_expected}[\r\n]*$"
+    ${_exit_status_check})
 set_tests_properties(scale_mesh_stitched_entities PROPERTIES
-  FIXTURES_REQUIRED scale_mesh_entity_output
-  PASS_REGULAR_EXPRESSION "^${_entity_expected}[\r\n]*$")
+  FIXTURES_REQUIRED scale_mesh_entity_output)
 
 # scale_mesh stitches a single-rank mesh without ghosts and has to refuse any
 # other: a partition of a larger mesh, or a mesh with ghosts, whose copies
