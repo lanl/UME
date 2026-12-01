@@ -58,8 +58,10 @@ jobs:
         # release: the only cell that runs the code the benchmarks run.
         # sanitize: the project's UME_SANITIZE (ASan, UBSan and its integer
         # and nullability groups), which needs an LLVM compiler.  It also
-        # fails on an unannotated switch fallthrough, which g++ does not
-        # diagnose at any warning level.
+        # makes clang's -Wimplicit-fallthrough an error.  g++ has that
+        # warning as well, through -Wextra, but it did not report the
+        # fallthrough this tree had, a case falling into one that only
+        # breaks (DS_Entry::set_type in Datastore.cc); clang's did.
         include:
           - cell: nompi-noomp
             use_mpi: "OFF"

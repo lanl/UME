@@ -26,9 +26,10 @@ target_link_libraries(ume_tests PRIVATE
 # the library was built with it.
 target_compile_definitions(ume_tests PRIVATE ${COMMON_COMPILE_DEFINITIONS})
 
-# The project does not include(CTest), so there is no default timeout: without
-# one, a case that hangs, or that allocates without bound on a corrupt length,
-# stalls the run instead of failing.
+# CTest's default timeout is 1500 s (DART_TESTING_TIMEOUT, which the
+# include(CTest) in cmake/pkgs/Catch2Support.cmake sets): a case that hangs, or
+# that allocates without bound on a corrupt length, would hold the run for 25
+# minutes before it failed.
 catch_discover_tests(ume_tests PROPERTIES TIMEOUT 120)
 
 # UME GPU-enabled tests
