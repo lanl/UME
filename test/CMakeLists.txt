@@ -63,6 +63,100 @@ if(CMAKE_EXPORT_COMPILE_COMMANDS AND CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
     )
 endif()
 
+# check_exit_status.cmake tests
+
+# Runs a program through check_exit_status.cmake, which holds it to an exit
+# status as well as to its output: the error_stop probes, scale_mesh,
+# ume_serial, txt2bin, the read-back tools and ume_mpi below all run so.
+set(_exit_status_script ${CMAKE_CURRENT_SOURCE_DIR}/check_exit_status.cmake)
+set(_exit_status_check -P ${_exit_status_script})
+
+# A check_exit_status.cmake that accepted everything would leave all of those
+# green.  Each refusal runs the script under the script: the outer run
+# requires the inner one to exit 1, as cmake -P does on a FATAL_ERROR, and to
+# print the sentence of the rule it tests; WILL_FAIL would pass on any
+# failure, an unset variable included.  The inner run's options are the
+# function's arguments, and an inner ARGS writes its list with \; , which the
+# outer run's ARGS hands on as a ; inside one argument.
+function(add_exit_status_refusal_test name expect)
+  string(REPLACE ";" "$<SEMICOLON>" _inner "${ARGN};-P;${_exit_status_script}")
+  add_test(NAME check_exit_status_refuses_${name}
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=${CMAKE_COMMAND}
+      "-DARGS=${_inner}"
+      -DSTATUS=1
+      "-DEXPECT=${expect}"
+      ${_exit_status_check})
+endfunction()
+add_exit_status_refusal_test(wrong_status "did not exit 1[\r\n]"
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;echo\;probe output" -DSTATUS=1
+  "-DEXPECT=probe output")
+# A number is that status exactly, not any failure: cmake -E false exits 1.
+add_exit_status_refusal_test(other_nonzero_status "did not exit 2[\r\n]"
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;false" -DSTATUS=2 "-DEXPECT=^$")
+add_exit_status_refusal_test(nonzero_given_0
+  "did not exit with a nonzero status"
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;echo\;probe output" -DSTATUS=nonzero
+  "-DEXPECT=probe output")
+add_exit_status_refusal_test(failure_given_0 "did not fail"
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;echo\;probe output" -DSTATUS=failure
+  "-DEXPECT=probe output")
+add_exit_status_refusal_test(unmatched_expect
+  "output does not match \"absent output\""
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;echo\;probe output" -DSTATUS=0
+  "-DEXPECT=absent output")
+add_exit_status_refusal_test(matched_reject "output matches \"probe\""
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;echo\;probe output" -DSTATUS=0
+  "-DEXPECT=probe output" -DREJECT=probe)
+# REJECT holds for stderr too: cmake -E cat names a missing file there only.
+add_exit_status_refusal_test(matched_reject_on_stderr
+  "output matches \"no-such-probe\""
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;cat\;no-such-probe-file" -DSTATUS=1
+  "-DEXPECT=no-such-probe-file" -DREJECT=no-such-probe)
+add_exit_status_refusal_test(unset_expect "EXPECT is not set"
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;echo\;probe output" -DSTATUS=0)
+add_exit_status_refusal_test(unknown_status
+  "STATUS \"zero\" is not a number, nonzero or failure"
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;echo\;probe output" -DSTATUS=zero
+  "-DEXPECT=probe output")
+add_exit_status_refusal_test(malformed_env
+  "ENV holds \"UME_CHECK_ENV\", not NAME=VALUE"
+  -DPROGRAM=${CMAKE_COMMAND} "-DARGS=-E\;echo\;probe output" -DSTATUS=0
+  "-DEXPECT=probe output" -DENV=UME_CHECK_ENV)
+# The environment reaches the program, and the launcher goes in front of it:
+# cmake -E env sets a variable for the cmake -E environment that follows it.
+add_test(NAME check_exit_status_env
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=${CMAKE_COMMAND}
+    "-DARGS=-E$<SEMICOLON>environment"
+    "-DENV=UME_CHECK_A=a=1$<SEMICOLON>UME_CHECK_B=b"
+    -DSTATUS=0
+    "-DEXPECT=UME_CHECK_A=a=1[\r\n].*UME_CHECK_B=b[\r\n]|UME_CHECK_B=b[\r\n].*UME_CHECK_A=a=1[\r\n]"
+    ${_exit_status_check})
+add_test(NAME check_exit_status_launcher
+  COMMAND ${CMAKE_COMMAND}
+    "-DLAUNCHER=${CMAKE_COMMAND}$<SEMICOLON>-E$<SEMICOLON>env$<SEMICOLON>UME_CHECK_LAUNCHER=in front"
+    -DPROGRAM=${CMAKE_COMMAND}
+    "-DARGS=-E$<SEMICOLON>environment"
+    -DSTATUS=0
+    "-DEXPECT=UME_CHECK_LAUNCHER=in front[\r\n]"
+    ${_exit_status_check})
+# A death by a signal, which only a shell can stage here: nonzero refuses it,
+# failure accepts it.
+if(UNIX)
+  add_exit_status_refusal_test(nonzero_given_signal
+    "did not exit with a nonzero status"
+    -DPROGRAM=sh "-DARGS=-c\;echo probe output && kill -ABRT $$"
+    -DSTATUS=nonzero "-DEXPECT=probe output")
+  add_test(NAME check_exit_status_failure_given_signal
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=sh
+      "-DARGS=-c$<SEMICOLON>echo probe output && kill -ABRT $$"
+      -DSTATUS=failure
+      "-DEXPECT=probe output"
+      ${_exit_status_check})
+endif()
+
 # error_stop tests
 
 # Pool exhaustion has to print its message and exit with a nonzero status.
@@ -77,18 +171,18 @@ target_link_libraries(error_stop_probe PRIVATE Ume)
 target_compile_definitions(error_stop_probe PRIVATE
   ${COMMON_COMPILE_DEFINITIONS})
 set(_error_stop_check
-  -DPROBE=$<TARGET_FILE:error_stop_probe>
-  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_error_stop.cmake)
+  -DPROGRAM=$<TARGET_FILE:error_stop_probe> ${_exit_status_check})
 add_test(NAME error_stop_pool_exhausted
   COMMAND ${CMAKE_COMMAND}
-    -DPOOL_MB=1
+    -DENV=MEMORY_POOL_SIZE_MB=1
+    -DSTATUS=nonzero
     "-DEXPECT=Memory pool cannot claim memory\\."
     "-DREJECT=both claims fit"
     ${_error_stop_check})
 add_test(NAME error_stop_pool_fits
   COMMAND ${CMAKE_COMMAND}
-    -DPOOL_MB=2
-    -DEXPECT_SUCCESS=ON
+    -DENV=MEMORY_POOL_SIZE_MB=2
+    -DSTATUS=0
     "-DEXPECT=error_stop_probe: both claims fit"
     "-DREJECT=Memory pool cannot claim memory"
     ${_error_stop_check})
@@ -100,8 +194,7 @@ set_tests_properties(error_stop_pool_exhausted error_stop_pool_fits
 # MPI_SUCCESS; error_stop must still exit with a failure status, after the
 # marker, and never reach the probe's "error_stop returned".  The probe's
 # MPI_Abort replaces libmpi's only when libUme is a static archive, so the test
-# is registered only for a static Ume.  The probe never touches the pool;
-# POOL_MB is set because the script requires it.
+# is registered only for a static Ume.
 get_target_property(_ume_type Ume TYPE)
 if(USE_MPI AND _ume_type STREQUAL "STATIC_LIBRARY")
   add_executable(error_stop_mpi_probe error_stop_mpi_probe.cc)
@@ -110,11 +203,11 @@ if(USE_MPI AND _ume_type STREQUAL "STATIC_LIBRARY")
     ${COMMON_COMPILE_DEFINITIONS})
   add_test(NAME error_stop_mpi_abort_returns
     COMMAND ${CMAKE_COMMAND}
-      -DPOOL_MB=1
+      -DPROGRAM=$<TARGET_FILE:error_stop_mpi_probe>
+      -DSTATUS=nonzero
       "-DEXPECT=error_stop_mpi_probe: stopping\\..*error_stop_mpi_probe: MPI_Abort called; it returns"
       "-DREJECT=error_stop returned"
-      -DPROBE=$<TARGET_FILE:error_stop_mpi_probe>
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_error_stop.cmake)
+      ${_exit_status_check})
   set_tests_properties(error_stop_mpi_abort_returns PROPERTIES TIMEOUT 90)
 endif()
 
@@ -127,18 +220,16 @@ target_link_libraries(write_zone_mask_mesh PRIVATE Ume)
 target_compile_definitions(write_zone_mask_mesh PRIVATE
   ${COMMON_COMPILE_DEFINITIONS})
 
-# Runs a driver through check_exit_status.cmake, which holds it to an exit
-# status as well as to its output.
-set(_exit_status_check
-  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_exit_status.cmake)
-
 # scale_mesh driver tests
 
 # Each failure below has to exit 1 as well as say why, and each success and
 # each read-back of its output has to exit 0 as well as print what it should,
 # so each runs through check_exit_status.cmake: under a pass expression ctest
 # ignores the exit status, and a scale_mesh that printed the message and exited
-# 0, or printed "Done." and exited 1, passed.
+# 0, or printed "Done." and exited 1, passed.  The three
+# scale_mesh_stitch_<name> runs of add_scale_mesh_stitch_test are the
+# exception: nothing checks what they print, only the mesh they write, so they
+# set no pass expression and ctest holds them to exit 0 itself.
 
 # A basename with no partition file behind it has to stop scale_mesh before it
 # reads the unopened stream as a mesh.  "Aborting." is printed only on the
@@ -590,21 +681,22 @@ endif()
 # the others being taken down rather than left in a gathscat; the abort
 # message is what tells abort() from a return out of main().
 if(TARGET ume_mpi)
-  set(_ume_mpi_check
-    -DUME_MPI=$<TARGET_FILE:ume_mpi>
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/check_ume_mpi_startup.cmake)
+  set(_ume_mpi_check -DPROGRAM=$<TARGET_FILE:ume_mpi> ${_exit_status_check})
   add_test(NAME ume_mpi_no_basename
     COMMAND ${CMAKE_COMMAND}
+      -DSTATUS=failure
       "-DEXPECT=Usage: ume_mpi <basename>.*Transport::abort: no mesh basename"
       ${_ume_mpi_check})
   add_test(NAME ume_mpi_only_kokkos_args
     COMMAND ${CMAKE_COMMAND}
       -DARGS=--kokkos-num-threads=1
+      -DSTATUS=failure
       "-DEXPECT=Usage: ume_mpi <basename>.*Transport::abort: no mesh basename"
       ${_ume_mpi_check})
   add_test(NAME ume_mpi_unreadable_mesh
     COMMAND ${CMAKE_COMMAND}
       -DARGS=${CMAKE_CURRENT_BINARY_DIR}/no-such-mesh
+      -DSTATUS=failure
       "-DEXPECT=Transport::abort: this rank could not read its mesh file"
       ${_ume_mpi_check})
   set_tests_properties(
@@ -652,21 +744,19 @@ if(TARGET ume_mpi)
   add_test(NAME ume_mpi_no_interior_zone
     COMMAND ${CMAKE_COMMAND}
       -DARGS=no-zones
+      -DSTATUS=failure
       "-DEXPECT=Transport::abort: .*ume_mpi cannot run an over-decomposed mesh"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   # Also the control for ume_mpi_nan_gradient_reported below: its gradients
-  # are finite and equal, so the compare has nothing to report.  Through
-  # check_exit_status.cmake for the REJECT, which check_ume_mpi_startup.cmake
-  # does not have.
+  # are finite and equal, so the compare has nothing to report.
   add_test(NAME ume_mpi_interior_zones_in_lower_half
     COMMAND ${CMAKE_COMMAND}
-      -DPROGRAM=$<TARGET_FILE:ume_mpi>
       -DARGS=lower-interior
       -DSTATUS=0
       "-DEXPECT=Checking gradient result.*Done\\."
       "-DREJECT=[pz]grad != [pz]grad_invert"
-      ${_exit_status_check}
+      ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   # A gradient that is NaN has to be reported as a mismatch.  The compare
   # tested `difference > tol`, which is false for a NaN, and printed nothing
@@ -676,16 +766,15 @@ if(TARGET ume_mpi)
   set(_nan_vec3 "<-?nan, -?nan, -?nan>")
   add_test(NAME ume_mpi_nan_gradient_reported
     COMMAND ${CMAKE_COMMAND}
-      -DPROGRAM=$<TARGET_FILE:ume_mpi>
       -DARGS=nan-gradient
       -DSTATUS=0
       "-DEXPECT=PE0 pgrad != pgrad_invert P0 1: ${_nan_vec3} vs\\. ${_nan_vec3}.*Done\\."
-      ${_exit_status_check}
+      ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_long_basename
     COMMAND ${CMAKE_COMMAND}
       -DARGS=${_long_basename_dir}/lower-interior
-      -DEXPECT_SUCCESS=ON
+      -DSTATUS=0
       "-DEXPECT=Checking gradient result.*Done\\."
       ${_ume_mpi_check})
   # A partition file that ends early has to take the job down as one that
@@ -695,6 +784,7 @@ if(TARGET ume_mpi)
   add_test(NAME ume_mpi_truncated_mesh
     COMMAND ${CMAKE_COMMAND}
       -DARGS=truncated
+      -DSTATUS=failure
       "-DEXPECT=Unable to read a mesh from file \"truncated\\.00000\\.ume\"\\..*Transport::abort: this rank could not read its mesh file"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
@@ -705,19 +795,21 @@ if(TARGET ume_mpi)
   add_test(NAME ume_mpi_negative_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i$<SEMICOLON>-1"
+      -DSTATUS=failure
       "-DEXPECT=iteration count after -i .*got \"-1\".*Transport::abort: invalid iteration count"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_trailing_garbage_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i$<SEMICOLON>2x"
+      -DSTATUS=failure
       "-DEXPECT=iteration count after -i .*got \"2x\".*Transport::abort: invalid iteration count"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i$<SEMICOLON>2"
-      -DEXPECT_SUCCESS=ON
+      -DSTATUS=0
       "-DEXPECT=Checking gradient result.*Done\\."
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
@@ -729,18 +821,21 @@ if(TARGET ume_mpi)
   add_test(NAME ume_mpi_missing_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i"
+      -DSTATUS=failure
       "-DEXPECT=-i needs an iteration count.*Usage: ume_mpi <basename>.*Transport::abort: invalid arguments"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_unknown_argument
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-n$<SEMICOLON>2"
+      -DSTATUS=failure
       "-DEXPECT=unexpected argument \"-n\".*Usage: ume_mpi <basename>.*Transport::abort: invalid arguments"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_argument_after_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i$<SEMICOLON>2$<SEMICOLON>extra"
+      -DSTATUS=failure
       "-DEXPECT=unexpected argument \"extra\".*Usage: ume_mpi <basename>.*Transport::abort: invalid arguments"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
@@ -804,12 +899,14 @@ if(UME_MULTIRANK_TESTS AND TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
     COMMAND ${CMAKE_COMMAND}
       "-DLAUNCHER=${_two_rank_launcher}"
       -DARGS=${_two_rank_dir}/missing
+      -DSTATUS=failure
       "-DEXPECT=Unable to open file \"[^\"]*/missing\\.00001\\.ume\" for reading\\..*Transport::abort: this rank could not read its mesh file"
       ${_ume_mpi_check})
   add_test(NAME ume_mpi_truncated_partition_aborts
     COMMAND ${CMAKE_COMMAND}
       "-DLAUNCHER=${_two_rank_launcher}"
       -DARGS=${_two_rank_dir}/truncated
+      -DSTATUS=failure
       "-DEXPECT=Unable to read a mesh from file \"[^\"]*/truncated\\.00001\\.ume\"\\..*Transport::abort: this rank could not read its mesh file"
       ${_ume_mpi_check})
   set_tests_properties(
