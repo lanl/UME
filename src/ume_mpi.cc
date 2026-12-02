@@ -23,27 +23,12 @@
 
   ### Comparing a partitioned run against a serial one
 
-  `--dump-grad` and `--compare` together answer the question a decomposition
-  cannot answer about itself: does the mesh it produced still compute the same
-  physics?  Everything else in the suite checks that a partition is *well
-  formed* -- the audit, the cross-rank check, the round trip -- and a
-  decomposition can be all of those and still be wrong.
-
-  A one-rank partition is bit-identical to the mesh it came from, so
-  `mpiexec -n 1 ume_mpi --dump-grad ref` *is* the serial answer, computed by
-  this same binary along this same code path.  That removes the need for a
-  second reference implementation, and for `ume_serial` to grow anything.
-
-  The one thing a rank cannot do locally is agree with the reference about
-  which zone to perturb: "the middle interior zone" names a different zone
-  in every decomposition.  So the reference records the *serial* index of the
-  zone it spiked, `--compare` reads it back, and each rank finds that zone
-  through its `.gid` side-car -- which is also what lines the answers up zone
-  for zone afterwards.
-
-  The tolerance is relative and is not zero.  Partitioning genuinely reorders
-  the accumulation in `gradzatz`, so the answers agree to roundoff rather than
-  to the bit; `test_brick.cc`'s exact comparison would be the wrong test here.
+  A one-rank partition is the mesh it came from, so
+  `mpiexec -n 1 ume_mpi --dump-grad ref` is the serial answer.  The reference
+  records the *serial* index of the zone it spiked, since "the middle interior
+  zone" differs between decompositions; `--compare` finds that zone, and lines
+  up the answers, through each rank's `.gid` side-car.  The tolerance is not
+  zero: partitioning reorders the accumulation in `gradzatz`.
 */
 
 #include "Ume/Comm_MPI.hh"
@@ -114,17 +99,12 @@ Options:
 }
 
 //! What reading the command line turned out to mean
-/*! Nothing here may std::exit(): MPI is already up by the time the command
-    line is read, and MPI_Finalize() is reached only by returning to main and
-    running out through comm.stop(). */
+/*! Nothing here may std::exit(): MPI is already up, and MPI_Finalize() is
+    reached only through comm.stop() in main. */
 enum class Parse { RUN, HELP, ERROR };
 
 //! Says why, on anything but RUN
-/*! Only rank 0 speaks: every rank sees the same command line, so every rank
-    would say the same thing. */
 Parse parse_args(int argc, char *argv[], int mype, int numpe, Options &opt) {
-  /* A command-line error names the problem and the synopsis; the full usage
-     text is what --help is for. */
   auto fail = [mype](auto const &...why) {
     if (mype == 0) {
       std::cerr << "ume_mpi: ";
@@ -188,9 +168,6 @@ Parse parse_args(int argc, char *argv[], int mype, int numpe, Options &opt) {
     return fail("no mesh basename was given");
   if (!opt.dump_grad.empty() && !opt.compare.empty())
     return fail("--dump-grad and --compare are two different runs");
-  /* A reference has to be the whole answer.  On several ranks each one holds
-     a part of it, and gathering them would be a second, unchecked code path
-     for producing something we already get for free at -n 1. */
   if (!opt.dump_grad.empty() && numpe != 1)
     return fail("--dump-grad wants one rank, so that the partition it reads "
                 "is the serial mesh; this run has ",
@@ -229,8 +206,8 @@ bool read_zone_gids(std::string const &basename, int const mype,
   try {
     Ume::Part::Global_Ids const g = Ume::Part::read_global_ids(is);
     Ume::Part::Kind_Ids const &zones = g[Ume::Part::ZONE];
-    /* A side-car from a different partitioning would name the wrong zones
-       without ever being the wrong shape, so the sizes are worth checking. */
+    /* A side-car from another partitioning parses cleanly; check that it
+       fits this mesh. */
     if (g.mype != mype || zones.local != mesh.zones.local_size() ||
         zones.gid.size() != static_cast<std::size_t>(mesh.zones.size())) {
       std::cerr << "\"" << fname << "\" does not describe this mesh."
@@ -262,8 +239,8 @@ bool write_reference(std::string const &path, Mesh const &mesh,
   os << "ume_grad 1\n";
   os << "spike " << zgid[static_cast<std::size_t>(spike)] << '\n';
   os << "zones " << real.size() << '\n';
-  /* 17 significant digits is what a double round trips through decimal in,
-     so the reference is exact and only the comparison has a tolerance. */
+  /* At least the 17 significant digits a double needs to round-trip through
+     decimal, so the reference is exact. */
   os << std::scientific << std::setprecision(17);
   for (int const z : real) {
     VEC3_T const &g = zgrad[static_cast<std::size_t>(z)];
@@ -309,12 +286,9 @@ bool read_reference(std::string const &path, Reference &ref) {
 }
 
 //! Check this rank's real zones against the reference; returns the mismatches
-/*! Only the zones this rank holds are checked, because only those are the
-    ones it computed.  That the ranks between them cover every zone of the
-    serial mesh is what `check_partitions` establishes, so it is not
-    re-established here.  A zone is a mismatch unless its error is known to be
-    within the tolerance, so a NaN gradient is one, and so is every zone if
-    the tolerance itself is a NaN. */
+/*! Coverage of the serial mesh is `check_partitions`'s job, not this one's.
+    A zone is a mismatch unless its error is known to be within the tolerance,
+    so a NaN gradient is one, and so is every zone if `tol` is a NaN. */
 int compare_reference(Reference const &ref, Mesh const &mesh,
     std::vector<int> const &zgid, VEC3V_T const &zgrad, double const tol,
     std::ostream &os) {
@@ -336,11 +310,8 @@ int compare_reference(Reference const &ref, Mesh const &mesh,
     checked += 1;
     double const err =
         vectormag(zgrad[static_cast<std::size_t>(z)] - it->second);
-    /* A gradient that is not a number is the worst error there is, and both
-       tests are written so that it is one: std::max would drop a NaN and
-       `err > allowed` is false for it, which between them let a run with NaN
-       gradients report a finite worst error and pass.  Once `worst` is a NaN
-       it stays one. */
+    /* Both tests are written so that a NaN fails and sticks: std::max would
+       drop it, and `err > allowed` is false for it. */
     if (std::isnan(err) || err > worst)
       worst = err;
     if (!(err <= allowed)) {
@@ -368,26 +339,19 @@ int main(int argc, char *argv[]) {
   Ume::Comm::MPI comm(&argc, &argv);
 
   /* Initialize Kokkos and the memory pool. This should happen right
-   * after the call to MPI_Init for best performance -- and it has to happen
-   * before the command line is read at all: Ume::initialize() takes argc by
-   * reference and strips the --kokkos-* arguments, which parse_args would
-   * otherwise reject as unknown options. */
+   * after the call to MPI_Init for best performance, and before parse_args:
+   * it strips the --kokkos-* arguments, which parse_args would reject. */
   Ume::initialize(argc, argv);
 
-  /* Nothing below may leave main without running out through the teardown at
-     the bottom: MPI_Finalize() is reached only from comm.stop(), and a rank
-     that skips it is a rank mpiexec reports as having died, even on --help.
-     comm.abort() is the one legitimate early exit, and it is not one of
-     these -- every check here fails identically on every rank, so no rank is
-     left waiting on another. */
+  /* Leave main only through teardown() or comm.abort(): mpiexec reports a
+     rank that skips MPI_Finalize() as having died, even on --help.  The early
+     returns below are safe only because they fail alike on every rank. */
   auto teardown = [&comm](int status) {
     Ume::finalize();
     comm.stop();
     return status;
   };
 
-  /* A missing basename is one of parse_args's own errors, which is why there
-     is no separate argc check here. */
   Options opt;
   switch (parse_args(argc, argv, comm.pe(), comm.numpe(), opt)) {
   case Parse::RUN:
@@ -422,13 +386,10 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE; // not reached; abort() is not declared [[noreturn]]
   }
 
-  /* The side-car is read only when something is going to use it, so an
-     ordinary run still needs nothing but the .ume files. */
   std::vector<int> zgid;
   if (referencing && !read_zone_gids(opt.basename, comm.pe(), mesh, zgid)) {
-    /* The same rule as the mesh file above: the side-car is written per rank,
-       so one rank can be missing it while the others are not, and a rank that
-       returns here leaves them waiting in the gathscat. */
+    /* Abort, as for the mesh file above: one rank can lack its side-car while
+       the others wait in the gathscat. */
     comm.abort("this rank could not read its .gid side-car");
     return EXIT_FAILURE; // not reached; abort() is not declared [[noreturn]]
   }
@@ -478,10 +439,8 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE; // not reached; abort() is not declared [[noreturn]]
   }
 
-  /* Under --compare the zone to spike is not this rank's to choose: the two
-     runs have to perturb the same zone of the *serial* mesh, and only one
-     rank of this run holds it.  Everywhere else czi is -1 and this rank
-     simply contributes its share of a gradient it did not source. */
+  /* Under --compare, only the rank holding the reference's zone spikes it;
+     czi stays -1 everywhere else. */
   int czi = -1;
   if (!opt.compare.empty()) {
     for (int z = 0; z < zl; ++z)
@@ -553,9 +512,8 @@ int main(int argc, char *argv[]) {
           mesh, zgrad, zgrad_invert, pgrad, pgrad_invert, tol, std::cout) > 0)
     status = EXIT_FAILURE;
 
-  /* Double check that the gradients are non-zero where we expect.  This is
-     stated in terms of the spiked zone's neighborhood, so it has nothing to
-     say on a rank that does not hold the spiked zone. */
+  /* Double check that the gradients are non-zero where we expect, around the
+     spiked zone, so only on the rank that holds it. */
   if (czi >= 0)
     report_stencil_diffs(mesh, czi, zgrad, pgrad);
 
@@ -566,9 +524,8 @@ int main(int argc, char *argv[]) {
     else
       status = EXIT_FAILURE;
   } else if (!opt.compare.empty()) {
-    /* Every rank runs this and every rank returns its own verdict: mpiexec
-       fails the job if any one of them does, and no rank leaves early, so
-       nothing is left waiting in a collective. */
+    /* Every rank returns its own verdict, and none leaves early: a rank
+       that did would leave the others waiting in a collective. */
     if (compare_reference(ref, mesh, zgid, zgrad, opt.tol, std::cout) > 0)
       status = EXIT_FAILURE;
   }

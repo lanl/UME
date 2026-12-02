@@ -36,9 +36,7 @@ using SHORTV = std::vector<short>;
 template <size_t N> using Row = std::array<int, N>;
 
 /*! Sort `rows` on their first `nkey` entries and hand each run of equal keys to
-    `fn`, stopping early if it returns false.  This is how the audit groups
-    sides by (face, edge), corners by (zone, point) and so on: a sort and a
-    linear scan, rather than a node-based container. */
+    `fn`, stopping early if it returns false. */
 template <size_t N, class F>
 void for_each_group(std::vector<Row<N>> &rows, int const nkey, F const &fn) {
   std::sort(rows.begin(), rows.end());
@@ -246,9 +244,7 @@ void Auditor::ranges(bool const report) {
   auto stop = [&]() { return report && enough(); };
 
   open("side map ranges");
-  /* Which map is the bad one, for the report.  Only ever called on a side that
-     the short-circuiting test below has already rejected, so the cost of
-     naming it is paid once per problem rather than once per side. */
+  /* Which map is the bad one, for the report. */
   auto const culprit = [&](int const s) -> char const * {
     for (auto const &[name, v, limit] :
         {std::tuple{"m:s>z", s2z_[s], zll_}, {"m:s>p1", s2p1_[s], pll_},
@@ -264,11 +260,7 @@ void Auditor::ranges(bool const report) {
   for (int s = 0; s < sll_ && !stop(); ++s) {
     if (smask_[s] == 0)
       continue; // ghost sides carry no local connectivity
-    /* `m:s>s5` is the other side of the same zone on the same edge, and a
-       phantom side has no such partner.  "No partner" is spelled -1, the
-       sentinel `m:f>z2` uses for a face with nothing behind it and what the
-       meshes UME was written for carry there; a phantom side pointing
-       anywhere else, itself included, is a defect. */
+    /* A phantom side has no `m:s>s5` partner, and carries -1. */
     if (smask_[s] < 0 && s2s5_[s] != -1)
       flag() << "phantom side " << s << " has m:s>s5 = " << s2s5_[s]
              << ", but a side with no partner carries -1\n";
@@ -445,13 +437,8 @@ void Auditor::connectivity() {
   }
 
   /* Every (face, edge) is shared by exactly two sides: one per zone across
-     the face, or the real side and its phantom on the mesh boundary.
-
-     This is a statement about the facet, not about what can be followed from
-     it, so it counts ghost sides too.  On a decomposed mesh the zone across a
-     cut face is a ghost and so are its sides, and skipping them -- as
-     `usable()` does, since a ghost carries no local connectivity -- would
-     report a spurious "has 1 sides" for every cut face in the mesh. */
+     the face, or the real side and its phantom on the mesh boundary.  Ghost
+     sides count: across a cut face the other zone's sides are ghosts. */
   start("(face, edge) side counts");
   {
     std::vector<Row<3>> fe;
@@ -904,9 +891,7 @@ void Auditor::compare_map(char const *const name, char const *const what,
 }
 
 /*! The maps the library derives from the stored ones, each against the
-    definition its `VAR_*::init_()` uses.  A derived map is cached, and the
-    operators use it in place of the stored maps it came from, so it is worth
-    confirming that the two still say the same thing. */
+    definition its `VAR_*::init_()` uses. */
 void Auditor::derived() {
   std::vector<Row<2>> want;
 
@@ -1226,9 +1211,8 @@ void Auditor::census() {
   if (all_ > 0)
     os_ << "  iotas:   " << tally(amask_, all_) << '\n';
 
-  /* Entities that nothing points at.  These are not errors -- a partition can
-     carry an entity only its ghost neighbors use -- but a mesh generator that
-     leaves them behind is usually leaving something else behind too. */
+  /* Entities that nothing points at.  These are not errors: a partition can
+     carry an entity only its ghost neighbors use. */
   std::vector<char> upoint(static_cast<size_t>(pll_), 0),
       uedge(static_cast<size_t>(ell_), 0), uface(static_cast<size_t>(fll_), 0),
       uzone(static_cast<size_t>(zll_), 0),
@@ -1309,7 +1293,7 @@ void Auditor::census() {
 
   /* Does any local zone have zmask < 1, and if so does it own real corners?
      This is what decides whether the zone filter in gradzatz_invert and the
-     absence of one in gradzatz can disagree (finding F2). */
+     absence of one in gradzatz can disagree. */
   std::vector<char> owns_real(static_cast<size_t>(zll_), 0);
   for (int c = 0; c < cl_; ++c)
     if (in(c2z_[c], zll_) && cmask_[c] >= 1)
@@ -1323,9 +1307,9 @@ void Auditor::census() {
   os_ << "  local zones with zmask < 1: " << unreal_zones << " ("
       << unreal_with_real_corners << " owning cmask >= 1 corners)\n";
 
-  /* A cmask < 0 corner only changes gradzatz_invert if it carries volume:
-     that is the whole of finding F1.  Corners fed exclusively by phantom
-     (smask < 0) sides have corner_vol == 0 and are numerically inert. */
+  /* A cmask < 0 corner only changes gradzatz_invert if it carries volume.
+     Corners fed exclusively by phantom (smask < 0) sides have
+     corner_vol == 0 and are numerically inert. */
   if (opt_.geometry && ranges_ok_) {
     auto const &corner_vol = m_.ds->caccess_dblv("corner_vol");
     int neg_vol_corners{0};

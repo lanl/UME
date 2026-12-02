@@ -14,14 +14,9 @@
 
   A compressed-sparse-row table of ints, and the counting sort that builds one.
 
-  Grouping "every item with key k" -- the sides on a face, the ranks holding a
-  point, the zones adjacent to a zone -- is the same three passes wherever it
-  is done: count the items per key, prefix-sum the counts into row starts, and
-  place each item at its row's cursor.  The one property every user relies on
-  is written down here once: the placing pass walks the items in index order,
-  so the values of a row are in ascending item order.  Hand it items that are
-  sorted by (key, value) and each row comes out ascending in value, which is
-  what the local index order of a decomposition rests on.
+  The placing pass walks the items in index order, so items sorted by
+  (key, value) give rows ascending in value; the local index order of a
+  decomposition rests on that.
 */
 
 #ifndef UME_CSR_HH

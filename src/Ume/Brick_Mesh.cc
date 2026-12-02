@@ -45,9 +45,7 @@ using Loop = std::vector<int>;
     body diagonal (0,0,0)-(1,1,1), which makes the induced triangulation of
     each cell face translation invariant: the diagonal of the face always runs
     between local coordinates (0,0) and (1,1) of the two in-face axes, taken in
-    ascending order.  Adjacent cells therefore always agree on how a shared
-    face is split, and a hex cell can use the same rule for a face it shares
-    with a tet cell. */
+    ascending order. */
 constexpr int KUHN_PERM[6][3] = {
     {0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
 
@@ -382,9 +380,7 @@ void Builder::emit_zone(int const z, std::vector<Loop> const &loops,
 
   /* s5: the other side of this zone on the same edge, i.e. the one on the
      zone's other face containing that edge.  A degenerate boundary zone has a
-     single face, so its sides have no partner, and that is spelled -1: the
-     sentinel `m:f>z2` uses for a face with nothing behind it, and what the
-     meshes UME was written for carry on a phantom side. */
+     single face, so its sides have no partner: -1. */
   for (auto const &[e, sides] : edge_sides) {
     if (sides.size() == 2) {
       ss5_[static_cast<size_t>(sides[0])] = sides[1];
@@ -584,11 +580,9 @@ int count_clusters(Spec const &spec, std::vector<Cell_Type> const &cells) {
 
 /* --- Can the mesh be indexed? ---
 
-   Every entity index in a Mesh is an int, and the Builder hands them out as
-   `static_cast<int>(vector.size())`, which wraps silently once a vector
-   outgrows INT_MAX.  The counts below are taken in 64 bits from the spec and
-   the cell-type list before the Builder allocates anything, so that a brick
-   that cannot be indexed is refused cheaply and by name. */
+   The Builder hands out int indices as `static_cast<int>(vector.size())`,
+   which wraps silently past INT_MAX, so the counts are taken here in 64 bits
+   before it allocates anything. */
 
 //! The most entities of one kind that int indices can address
 constexpr std::int64_t INDEX_LIMIT = std::numeric_limits<int>::max();
@@ -775,10 +769,8 @@ std::vector<Cell_Type> select_cells(Spec const &spec) {
   int const target =
       std::clamp(static_cast<int>(std::llround(f * ncells)), 0, ncells);
 
-  /* The growth below marks exactly `target` cells, whatever their
-     arrangement, so the count that holds for every arrangement is known now.
-     build() takes the exact census later; this refuses the gross cases before
-     the shuffle allocates several words per cell. */
+  /* The growth below marks exactly `target` cells, so a lower bound over
+     every arrangement is known now; build() takes the exact census later. */
   require_indexable(spec, census(spec, target, Face_Splits{}), true);
 
   std::vector<Cell_Type> cells(static_cast<size_t>(ncells), Cell_Type::HEX);
@@ -791,10 +783,7 @@ std::vector<Cell_Type> select_cells(Spec const &spec) {
           std::llround(std::pow(static_cast<double>(target), 1.0 - lambda))),
       1, target);
 
-  /* Fisher-Yates against Ume/random.hh rather than std::shuffle against
-     <random>: `Spec::seed` is documented to make this selection
-     deterministic, and std::shuffle has no specified algorithm, so the same
-     seed gave a different brick under libstdc++ and libc++. */
+  /* Not std::shuffle: see Ume/random.hh. */
   std::uint64_t state = spec.seed;
   std::vector<int> order(static_cast<size_t>(ncells));
   std::iota(order.begin(), order.end(), 0);
@@ -876,8 +865,6 @@ Stats build(Spec const &spec, std::vector<Cell_Type> const &cells, Mesh &mesh) {
 }
 
 bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
-  /* Everything that is true of any mesh lives in the shared audit; what is
-     left here needs to know that this mesh is a brick of known cell size. */
   SOA_Idx::Audit_Options aopts;
   aopts.census = true;
   bool ok = SOA_Idx::audit(mesh, os, aopts).ok();
@@ -915,11 +902,8 @@ bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
     total_vol += vol;
     double const want = (ncorners == 4) ? cell_vol / 6.0 : cell_vol;
     if ((ncorners != 4 && ncorners != 8) || std::abs(vol - want) > eps) {
-      /* Only the first bad zone is named -- a systematic error would name
-         every zone -- but the sum runs to the end regardless.  The
-         whole-mesh check below is a different question, and answering it
-         from a partial sum reported a second failure that said nothing:
-         a mesh whose volume is exactly right would be called wrong. */
+      /* Only the first bad zone is named, but the sum must run to the end
+         for the whole-mesh check below. */
       if (!named_a_zone) {
         fail("zone volume") << "zone " << z << " has " << ncorners
                             << " corners and volume " << vol << ", expected "

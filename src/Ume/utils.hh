@@ -121,8 +121,7 @@ inline std::string trim(const std::string &s) { return rtrim(ltrim(s)); }
 
 //! Parse the whole of `text` as a number into `out`
 /*! True only if every character was consumed: "12x" and " 12" are both
-    rejected.  The drivers share this so that one command line is read one
-    way; what to say about a bad value is each driver's own business. */
+    rejected. */
 template <typename T>
 [[nodiscard]] bool parse_number(std::string_view const text, T &out) {
   auto const last = text.data() + text.size();

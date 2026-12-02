@@ -240,8 +240,6 @@ int main(int argc, char *argv[]) {
     usage(std::cerr);
     return 2;
   }
-  /* A side-car names the partition it belongs to, so there is nothing for it
-     to sit beside if the partitions are not written. */
   if (do_global_ids && !do_write) {
     std::cerr << "ume_partition: --global-ids and --no-write disagree\n";
     return 2;
@@ -249,8 +247,6 @@ int main(int argc, char *argv[]) {
   std::string const infile{positional[0]};
   std::string const outbase{do_write ? std::string{positional[1]} : ""};
 
-  /* An unavailable method and a misspelled one are different mistakes, and
-     saying which is the whole reason the table carries both. */
   if (zone_map_in.empty()) {
     Part::Method const *const m = Part::find_method(method);
     if (m == nullptr) {
@@ -267,8 +263,7 @@ int main(int argc, char *argv[]) {
     }
   }
 
-  /* A malformed topology is a typing mistake like a misspelled method, so it
-     is caught here rather than after a mesh has been read. */
+  /* Before the mesh is read, so that a typo fails fast. */
   Part::Machine machine;
   if (have_topology) {
     try {
@@ -283,14 +278,9 @@ int main(int argc, char *argv[]) {
      has to be up before anything touches the Datastore. */
   Ume::initialize(argc, argv);
   int status = 0;
-  /* mesh.read(), Partitioner::assign(), build_decomposition() and extract()
-     all report input they cannot make sense of by throwing -- a zone map of
-     the wrong length or naming a part outside [0, nparts), a mesh that
-     already has ghosts, a boundary zone with no real zone behind it.  Those
-     are ordinary bad input, and every other kind of bad input here gets a
-     "ume_partition:" line and an exit code; letting them escape main() would
-     instead end the run in terminate() with neither, and without reaching
-     Ume::finalize(). */
+  /* The library reports bad input (a bad zone map, a mesh that already has
+     ghosts) by throwing; catch it so that it gets a message and an exit code,
+     and Ume::finalize() is reached. */
   try {
     Mesh mesh;
     Ume::attach_serial_transport(mesh);
@@ -316,10 +306,7 @@ int main(int argc, char *argv[]) {
     } else {
       auto const partitioner = Part::make(method);
       if (!partitioner) {
-        /* The name is in the table and marked available, but no factory
-           builds it -- a table entry somebody forgot to implement.
-           Part::make() documents that it comes back as nullptr for this
-           driver to report rather than be dereferenced. */
+        /* In the table and marked available, but no factory builds it. */
         std::cerr << "ume_partition: method \"" << method
                   << "\" is in the method table, but this build has no "
                      "implementation for it\n";
@@ -331,10 +318,7 @@ int main(int argc, char *argv[]) {
                 << partitioner->describe() << '\n';
     }
     /* Ahead of everything downstream, so that the map which gets dumped,
-       decomposed, measured and written is the renamed one.  It costs two
-       decompositions of its own: what the ranks send each other is what
-       decides where they should sit, and the placement is measured after
-       the fact rather than predicted.  See Partition_Reorder.hh. */
+       decomposed, measured and written is the renamed one. */
     if (have_topology) {
       Part::Rank_Order const placed =
           Part::place_ranks(mesh, z2r, opt.nparts, dopt, machine);
@@ -363,16 +347,12 @@ int main(int argc, char *argv[]) {
       std::cerr << "ume_partition: warning: " << empty << " of " << d.nparts
                 << " parts have no zones; the mesh has fewer zones than that\n";
 
-    /* Metrics come out of the decomposition alone, so they are available
-       before -- and with --no-write, instead of -- building any partition. */
     if (do_metrics || !metrics_csv.empty() || !comm_matrix_file.empty()) {
       Part::Metrics const met = Part::measure(mesh, d);
       if (do_metrics)
         Part::report(met, std::cout);
 
       if (!metrics_csv.empty()) {
-        /* Appending a row per (method, ranks) is the point, so the header is
-           written only when the file is not already a table. */
         std::error_code ec;
         auto const size = std::filesystem::file_size(metrics_csv, ec);
         bool const fresh = static_cast<bool>(ec) || size == 0;
@@ -400,9 +380,8 @@ int main(int argc, char *argv[]) {
       }
     }
 
-    /* One Mesh alive at a time, unless --check asks to compare them: the
-       layouts already know everything about the other ranks that building
-       this one needs.  A Mesh cannot be moved, so they are held by pointer. */
+    /* Only --check keeps the partitions.  A Mesh cannot be moved, so they are
+       held by pointer. */
     std::vector<std::unique_ptr<Mesh>> kept;
     for (int pe = 0; pe < d.nparts; ++pe) {
       auto held = std::make_unique<Mesh>();
@@ -438,8 +417,6 @@ int main(int argc, char *argv[]) {
         part.write(os);
         os.close();
 
-        /* A write/read round trip is nearly free, and Mesh::operator== covers
-           everything that lands in the file. */
         Mesh check;
         std::ifstream is(path);
         check.read(is);
@@ -450,9 +427,8 @@ int main(int argc, char *argv[]) {
           break;
         }
 
-        /* The side-car comes out of the decomposition rather than the mesh:
-           the mesh no longer knows what its entities used to be called, which
-           is the whole reason this file exists. */
+        /* From the decomposition: the extracted mesh no longer knows what its
+           entities were called in the input. */
         if (do_global_ids) {
           std::string const gpath = Part::rank_file(outbase, pe, "gid");
           std::ofstream gos(gpath);
@@ -467,9 +443,6 @@ int main(int argc, char *argv[]) {
       }
     }
 
-    /* The audit above sees one partition and can only ask whether its
-       bookkeeping is well formed.  This is the check that the ranks agree
-       with each other, and that between them they are still the input. */
     if (do_check && status == 0) {
       std::vector<Mesh const *> ranks;
       ranks.reserve(kept.size());
@@ -488,8 +461,7 @@ int main(int argc, char *argv[]) {
         status = 5;
     }
   } catch (std::invalid_argument const &e) {
-    /* The same exit code --topology's own invalid_argument gets: the caller
-       handed this run something it cannot work from. */
+    /* The exit code --topology's own invalid_argument gets. */
     std::cerr << "ume_partition: " << e.what() << '\n';
     status = 2;
   } catch (std::exception const &e) {

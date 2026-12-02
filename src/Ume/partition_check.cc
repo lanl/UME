@@ -37,8 +37,6 @@ using Coord = DS_Types::VEC3_T;
 //! The coordinates an entity is built on, sorted and deduplicated
 using Point_Set = std::vector<Coord>;
 
-/* `Kind`, `kind_name` and `entities` come from Decompose.hh, which is where
-   the order they name is decided. */
 Entity const &entity(Mesh const &m, int const k) {
   return *entities(m)[static_cast<std::size_t>(k)];
 }
@@ -48,8 +46,7 @@ Comm::Neighbors const &neighbors_of(Entity const &e, bool const copies) {
 }
 
 //! A total order on coordinates, so a point set can be sorted and compared
-/*! Exact, and meant to be: two ranks holding the same point hold the same
-    bits, because `extract` copies `pcoord` rather than recomputing it. */
+/*! Exact by design; see the header. */
 bool coord_less(Coord const &a, Coord const &b) {
   for (std::size_t k = 0; k < 3; ++k) {
     if (a[k] < b[k])
@@ -84,13 +81,9 @@ std::ostream &operator<<(std::ostream &os, Point_Set const &s) {
 }
 
 //! What identifies one entity: its own points, then its container's
-/*! One point set is not enough for every kind.  Two sides of a zone that
-    share an edge across two different faces have the same endpoints, and two
-    ghost corners of two ghost zones meeting at a local point have the same
-    point -- so an entity that is named by where it sits has to carry where it
-    sits.  Components are compared in order and each stands on its own, which
-    is what lets the containing zone of a *ghost* be compared by containment
-    while the entity's own points still have to match exactly. */
+/*! Own points alone are ambiguous for corners and sides (see `operator()`).
+    Components are compared separately, so a ghost's container can be
+    compared by containment while its own points must match exactly. */
 using Signature = std::vector<Point_Set>;
 
 bool sig_less(Signature const &a, Signature const &b) {
@@ -112,10 +105,8 @@ public:
   explicit Identity(Mesh const &m);
 
   //! The signature of entity `i` of `kind`, or empty if a map is out of range
-  /*! An empty answer means "cannot say", not "no points": every kind here has
-      at least one point.  Callers skip the comparison rather than fail it,
-      because an out-of-range map is `mesh_audit`'s finding to report, not
-      this file's, and reporting it twice buries the cross-rank problem. */
+  /*! An empty answer means "cannot say".  Callers skip the comparison: an
+      out-of-range map is `mesh_audit`'s finding to report, not this file's. */
   Signature operator()(int kind, int i) const;
 
 private:
@@ -269,8 +260,7 @@ Signature Identity::operator()(int const kind, int const i) const {
 }
 
 /*! Accumulates problems for one named check, printing at most
-    `Check_Options::max_reports` of them.  Deliberately the same shape as
-    `mesh_audit`'s `Auditor`, so the two read alike in a driver's output. */
+    `Check_Options::max_reports` of them. */
 class Checker {
 public:
   Checker(Mesh const *serial, std::span<Mesh const *const> ranks,
@@ -330,11 +320,9 @@ private:
   void check_reassembly();
 
   //! Compare two instances of what should be one entity
-  /*! `ghost` says the first is an imported fragment rather than the whole
-      thing: a rank takes only the part of a ghost zone that touches points it
-      already holds, so its point set is a subset of the source's -- a proper
-      one whenever the zone straddles the cut.  An unidentifiable entity
-      passes, quietly; `mesh_audit` is where that gets reported. */
+  /*! `ghost` says the first is an imported fragment, compared by containment
+      (see the header).  An unidentifiable entity passes; `mesh_audit` is
+      where that gets reported. */
   static bool agree(
       Signature const &a, Signature const &b, bool const ghost) {
     if (a.empty() || b.empty() || a.size() != b.size())
@@ -445,9 +433,6 @@ void Checker::check_pairing() {
      already established the pairing, so anything it rejected is skipped here
      rather than reported twice. */
   for (int pass = 0; pass < 2; ++pass) {
-    /* The second pass is the one that matters.  `Comm::Buffers` packs and
-       unpacks by position, so a pairing that agrees on length and disagrees
-       on order moves every value to the wrong entity, quietly. */
     start(pass == 0 ? "copies and sources agree on the comm type"
                     : "paired copies and sources are the same entity");
     for (int r = 0; r < n_ && !enough(); ++r)
@@ -472,11 +457,10 @@ void Checker::check_pairing() {
               if (t != Entity::COPY && t != Entity::GHOST)
                 where(bad(), r, k, li) << " is a copy of rank " << nbr.pe
                                        << " but its comm type is " << t << '\n';
-              /* Feeding a ghost does not make an entity a SOURCE: that mark
-                 belongs to the shared-entity mechanism, and a rank that only
-                 ghosts its neighbors leaves its own entities INTERNAL.
-                 `check_ghosts` says the same of the same entities; what is
-                 never right is for a source to be somebody's copy. */
+              /* Feeding a ghost does not make an entity a SOURCE: a rank
+                 that only ghosts its neighbors leaves its own entities
+                 INTERNAL.  What is never right is for a source to be
+                 somebody's copy. */
               int const ot = oe.comm_type[static_cast<std::size_t>(lo)];
               bool const ghosting = t == Entity::GHOST;
               if (ghosting ? (ot == Entity::COPY || ot == Entity::GHOST)
@@ -510,12 +494,10 @@ void Checker::check_ghosts() {
       Entity const &e = entity(*ranks_[static_cast<std::size_t>(r)], k);
       int const nl = e.local_size(), ng = e.ghost_local_size();
 
-      /* Decompose writes exactly one record per ghost, so record g used to be
-         ghost g.  The meshes UME was written for put the shared points, edges
-         and faces in the same arrays, so there the ghosts are a subset of the
-         records rather than all of them; find them by what they name.  The
-         invariant that matters survives either layout: every ghost slot is
-         named exactly once, and in index order. */
+      /* The reference meshes put the shared points, edges and faces in the
+         same arrays, so the ghosts are a subset of the records; find them by
+         what they name.  Every ghost slot must be named exactly once, and in
+         index order. */
       std::vector<std::size_t> rec;
       rec.reserve(static_cast<std::size_t>(ng));
       for (std::size_t i = 0; i < e.cpy_idx.size(); ++i)
@@ -548,20 +530,15 @@ void Checker::check_ghosts() {
               << ", outside its real range [0, " << oe.local_size() << ")\n";
           continue;
         }
-        /* Without `ghost_entity_comm` the source of a ghost gets no neighbor
-           entry and so stays INTERNAL; what is never right is for it to be
-           somebody else's copy. */
+        /* As in `check_pairing`, the source may be INTERNAL, but not a copy. */
         int const t = oe.comm_type[static_cast<std::size_t>(si)];
         if (t == Entity::COPY || t == Entity::GHOST)
           where(bad(), r, k, l)
               << " is sourced by " << kname(k) << ' ' << si << " on rank " << pe
               << ", whose comm type is " << t << '\n';
-        /* `ghost_mask` is the kind of ghost, not a copy of the source's mask:
-           `renumbering.cc` only asks whether it is zero ("null ghost").
-           Decompose propagates the owner's mask, which is nonzero for a real
-           entity and for a phantom one alike; the reference meshes write 1
-           whatever the source was.  The two agree on the only thing read, and
-           that is what is checked. */
+        /* `ghost_mask` is not a copy of the source's mask: `renumbering.cc`
+           only asks whether it is zero ("null ghost"), and the reference
+           meshes write 1 whatever the source was. */
         if ((e.ghost_mask[ug] == 0) !=
             (oe.mask[static_cast<std::size_t>(si)] == 0))
           where(bad(), r, k, l)

@@ -15,20 +15,10 @@
   `metis-kway-cut`, `metis-kway-vol`, `metis-rb`: the dual graph handed to
   METIS.
 
-  `Zone_Graph` is already in the compressed-row form METIS wants, so there is
-  no algorithm here at all -- what there is is a marshalling layer and a
-  handful of degenerate cases METIS declines to take.  Three methods rather
-  than one because the *objective* is the experiment: `metis-kway-cut`
-  minimizes the weight of the cut faces, `metis-kway-vol` minimizes METIS's
-  own communication-volume surrogate, and putting the two next to
-  `Metrics::point_lambda1` -- the number of doubles that actually go on the
-  wire -- is how we find out how good a proxy either of them is.
-
-  The whole file compiles away when the build was configured without METIS,
-  leaving only a factory that recognizes nothing.  `make()` calls it
-  unconditionally and never reaches it for a `metis-*` name in such a build,
-  because the table entry says the method is unavailable and `make()` stops
-  there.
+  Three methods because the objective is the experiment: `metis-kway-cut`
+  minimizes the weight of the cut faces and `metis-kway-vol` METIS's
+  communication-volume surrogate, to be compared with the point elements that
+  actually go on the wire (`Metrics::kinds[POINT].duplicated`).
 */
 
 #include "Ume/Partition.hh"
@@ -63,15 +53,9 @@ namespace Part {
 
 namespace {
 
-/* `idx_t` is 32 or 64 bits wide depending on how METIS was configured, and
-   nothing in the header makes a mismatch against our `int` arrays a compile
-   error -- it would be silent memory corruption instead.  So every array
-   crosses the boundary through a `std::vector<idx_t>` and comes back the same
-   way, which is correct at either width; this assertion documents the width
-   this build found rather than gating on it. */
-static_assert(sizeof(idx_t) == 4 || sizeof(idx_t) == 8,
-    "METIS idx_t is neither 32 nor 64 bits wide");
-
+/* `idx_t` is 32 or 64 bits depending on how METIS was configured, and a
+   mismatch against our `int` arrays would not be a compile error, so every
+   array crosses the boundary through a `std::vector<idx_t>`. */
 //! Copy an `int` array into an `idx_t` one, raising anything below `floor`
 std::vector<idx_t> marshal(std::vector<int> const &v, int floor) {
   std::vector<idx_t> out(v.size());
@@ -99,18 +83,14 @@ public:
 
   void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
       std::vector<int> const &, Zone_Map &z2r) const override {
-    /* METIS declines both degenerate part counts -- one part, and more parts
-       than there are vertices to fill them -- and `assign()` has answered
-       both before this is reached, so every count that arrives here is one
-       METIS will take.  The graph's vertices are the real zones in ascending
-       order, so `g.v2z` is the list `assign()` passed. */
+    /* The graph's vertices are the real zones in ascending order, so `g.v2z`
+       is the list `assign()` passed. */
     Zone_Graph const g = build_zone_graph(mesh, opt);
 
     /* METIS divides by the total weight of each constraint, so a zero weight
-       anywhere is a division by zero rather than a free vertex: hence the
-       floor of 1 on both. `Edge_Weight::FACE_AREA` really can round a sliver
-       face down to zero, and `Vertex_Weight::SIDES` gives 0 to a zone whose
-       sides are all phantom. */
+       is a division by zero: hence the floor of 1 on both.  `FACE_AREA` can
+       round a sliver face to zero, and `SIDES` gives 0 to a zone whose sides
+       are all phantom. */
     std::vector<idx_t> xadj = marshal(g.xadj, 0);
     std::vector<idx_t> adjncy = marshal(g.adjncy, 0);
     std::vector<idx_t> vwgt = marshal(g.vwgt, 1);
@@ -125,10 +105,9 @@ public:
     idx_t options[METIS_NOPTIONS];
     METIS_SetDefaultOptions(options);
     options[METIS_OPTION_NUMBERING] = 0;
-    /* METIS reads `ufactor` as an imbalance of `1 + ufactor/1000`, and takes
-       it as an error below 1 -- so `--imbalance 1.0`, which is a perfectly
-       reasonable thing to ask for, becomes the tightest balance METIS has
-       rather than a rejected run. */
+    /* METIS reads `ufactor` as an imbalance of `1 + ufactor/1000` and rejects
+       it below 1, so `--imbalance 1.0` becomes the tightest balance METIS
+       has rather than a rejected run. */
     options[METIS_OPTION_UFACTOR] = static_cast<idx_t>(
         std::max(1L, std::lround((opt.imbalance - 1.0) * 1000.0)));
     options[METIS_OPTION_SEED] = static_cast<idx_t>(opt.seed & 0x7FFFFFFFULL);
@@ -161,12 +140,10 @@ private:
 
 std::unique_ptr<Partitioner> make_metis(Method const &m) {
   std::string_view const name{m.name};
-  /* Each method calls the entry point it is named after, at every part count.
-     Karypis recommends recursive bisection below eight parts and k-way above,
-     but silently switching would make `metis-kway-vol` ignore the objective
-     it exists for: `METIS_OPTION_OBJTYPE` is a k-way option, and
-     `METIS_PartGraphRecursive` minimizes the edge cut whatever it is set to.
-     `metis-rb` is how you ask for the recursive one. */
+  /* Each method calls the entry point it is named after, at every part count,
+     though Karypis recommends recursive bisection below eight parts:
+     `METIS_OPTION_OBJTYPE` is a k-way option, so switching would make
+     `metis-kway-vol` silently ignore its objective. */
   if (name == "metis-kway-cut")
     return std::make_unique<Metis>(
         Metis_Kind{true, METIS_OBJTYPE_CUT}, m.name, m.describe);

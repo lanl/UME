@@ -445,11 +445,9 @@ TEST_CASE("audit: a generated brick is clean", "[brick][audit]") {
 
 TEST_CASE("audit: a facet whose second side is a ghost still has two sides",
     "[brick][audit]") {
-  /* A partition boundary cuts a face: the zone on the far side is imported as
-     a ghost, and so are its sides, which carry mask 0.  The facet still has
-     exactly two sides -- one followable, one not -- and the side-count check
-     has to see both, or every cut face in a decomposed mesh reports a
-     spurious "has 1 sides". */
+  /* On a cut face the far side's sides are ghosts with mask 0.  The facet
+     still has two sides, or every cut face reports a spurious "has 1
+     sides". */
   Mesh mesh;
   Ume::attach_serial_transport(mesh);
   Brick::build(audit_spec(), mesh);
@@ -537,11 +535,9 @@ TEST_CASE("audit: the iota maps are checked", "[brick][audit]") {
   }
 }
 
-/* The conventions below are the ones the meshes UME was written for use.  They
-   were found by auditing the pipe_3d and AggAdv_short datasets, which the audit
-   rejected until it learned them, and the generator now follows them rather
-   than keeping a spelling of its own.  Each section keeps a negative control,
-   so accepting the convention is not the same as no longer checking anything. */
+/* The conventions of the reference meshes (pipe_3d, AggAdv_short).  Each
+   section has a negative control, so accepting a convention does not stop the
+   check. */
 TEST_CASE(
     "audit: the reference meshes' conventions are accepted", "[brick][audit]") {
   SECTION("m:s>s5 == -1 on a phantom side, straight from the generator") {
@@ -566,8 +562,7 @@ TEST_CASE(
   }
 
   SECTION("a phantom side that points at itself is not that convention") {
-    /* The other spelling of "no partner" that this generator used to emit.
-       Only -1 is carried forward, so the audit has to refuse this one. */
+    /* Only -1 spells "no partner"; a self-reference must be refused. */
     Mesh mesh;
     Ume::attach_serial_transport(mesh);
     Brick::build(audit_spec(), mesh);
@@ -614,10 +609,8 @@ TEST_CASE(
   }
 
   SECTION("a shared entity records its own rank as the source") {
-    /* Brick_Mesh builds one rank, so there is nothing genuinely shared here;
-       what is under test is the bookkeeping, so a point is simply declared a
-       SOURCE and given the self-referential record the reference files carry
-       for one. */
+    /* Brick_Mesh builds one rank, so a point is declared a SOURCE and given
+       the self-referential record the reference files carry for one. */
     Mesh mesh;
     Ume::attach_serial_transport(mesh);
     Brick::build(audit_spec(), mesh);
@@ -792,10 +785,9 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   }
 
   SECTION("a point with no real corner starves gradzatp") {
-    /* Demote every corner at one point to a boundary corner.  This is what a
-       "a corner is a boundary corner whenever its point is on the boundary"
-       mask convention would produce, and it makes gradzatp's point_volume
-       zero at that point. */
+    /* Demote every corner at one point to a boundary corner, as a "boundary
+       whenever its point is" mask convention would; gradzatp's point_volume
+       is then zero there. */
     auto const &c2p = mesh.ds->caccess_intv("m:c>p");
     int const victim = c2p[0];
     for (int c = 0; c < mesh.corners.local_size(); ++c)

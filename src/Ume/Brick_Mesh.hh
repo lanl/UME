@@ -23,12 +23,10 @@
   - `Spec::clustering`: how the tetrahedral cells are arranged, from a uniform
     random scatter (0.0) through to a single face-connected component (1.0).
 
-  Mixing the two cell types is only possible because Ume's side/corner
-  decomposition supports general polyhedra: a hex cell that neighbors a tet
-  cell has the shared quadrilateral face split into two triangles, so that hex
-  zone becomes a 7-, 8-, ... faced polyhedron rather than a cube.  The split
-  diagonal is the one induced by the Kuhn subdivision, which is translation
-  invariant, so the two sides of every shared face always agree.
+  A hex cell that neighbors a tet cell has the shared quadrilateral face split
+  into two triangles, so that hex zone becomes a 7-, 8-, ... faced polyhedron.
+  The split diagonal is the one induced by the Kuhn subdivision, which is
+  translation invariant, so the two sides of every shared face always agree.
 
   The generator only supplies topology, `pcoord`, masks and communication
   structure; all geometry (`side_vol`, `corner_csurf`, `zcoord`, ...) is
@@ -65,11 +63,7 @@ enum class Fraction_Basis : std::uint8_t {
 enum class Boundary_Style : std::uint8_t {
   /*! Each boundary face gets a degenerate "boundary zone" outside the mesh
       (`zmask == -1`) owning one zero-volume corner per face point
-      (`cmask == -1`) and the phantom sides (`smask == -1`).  This is what the
-      library's own consumers imply: `VAR_side_surf` treats a phantom side as
-      having no usable `zcoord`, which only holds if `m:s>z` names a degenerate
-      zone, and `VAR_zcoord` averages every `cmask != 0` corner, which would
-      shift the centroid if phantom corners were added to the *real* zone. */
+      (`cmask == -1`) and the phantom sides (`smask == -1`). */
   BOUNDARY_ZONES,
   /*! No extra zones or corners: phantom sides point back at the adjacent real
       zone and its corners, so the mesh has no `mask < 0` zones or corners at
@@ -100,12 +94,9 @@ struct Spec {
   //! Physical-boundary representation
   Boundary_Style boundary{Boundary_Style::BOUNDARY_ZONES};
 
-  /*! Number of lattice cells: 0 unless every extent is positive.  The
-      product is taken in 64 bits, where no pair of int extents can wrap, and
-      saturates at INT64_MAX for the triples that do not fit even there, so
-      the result is never a wrapped small number.  Whether it fits the int
-      indices a mesh is built on is checked by `select_cells()` and
-      `build()`. */
+  /*! Number of lattice cells: 0 unless every extent is positive; saturates
+      at INT64_MAX rather than wrapping.  Whether it fits the int indices of a
+      mesh is checked by `select_cells()` and `build()`. */
   constexpr std::int64_t num_cells() const {
     if (nx < 1 || ny < 1 || nz < 1)
       return 0;

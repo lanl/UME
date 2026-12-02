@@ -14,26 +14,14 @@
 
   The seam between `Partition.hh` and the files that implement the methods.
 
-  `Partition.hh` is what the rest of UME sees: a name goes in and a
-  `Partitioner` comes out.  The methods themselves are spread across several
-  translation units -- one per family -- and this header is how `make()`
-  reaches classes that are otherwise file-local.  Splitting them up is not
-  tidiness: a family backed by an external library has to be compilable out
-  along with the library, and a `#ifndef NO_METIS` around a whole file is a
-  great deal easier to be sure of than one around a region of a large one.
+  The methods live in one translation unit per family, so that a family
+  backed by an external library compiles out whole with it; this header is how
+  `make()` reaches their otherwise file-local classes.  Adding a family is a
+  `make_*` declaration here, its definition in the new file, and a line in
+  `make()`.  A method overrides `Partitioner::do_assign()`, not `assign()`.
 
-  Adding a family is three things: a `make_*` declaration here, its definition
-  in the new file, and a line in `make()`.  Each factory returns nullptr for a
-  name it does not implement, so `make()` is a walk down the list rather than
-  a table that has to agree with itself.
-
-  A method overrides `Partitioner::do_assign()`, not `assign()`: the public
-  entry point validates the options, prepares `z2r` and answers the degenerate
-  part counts itself, so a method never has to pre-empt its library's refusal
-  of one part or of more parts than zones.
-
-  This header is deliberately not installed: nothing outside `libume` should
-  be constructing a `Partitioner` except through `make()`.
+  Not installed: nothing outside `libume` should construct a `Partitioner`
+  except through `make()`.
 */
 
 #ifndef UME_PARTITION_IMPL_HH

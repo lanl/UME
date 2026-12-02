@@ -24,9 +24,9 @@
   Points, edges and faces on a cut are not ghosts.  They are duplicated into
   the real index range of every rank that touches them, one instance is
   designated the SOURCE and the rest are COPYs, and the kernels reconcile them
-  with `gathscat`.  This is the distinction the file format was built around
-  (`cpy_idx`/`src_pe`/`src_idx` are indexed by *ghost offset*; `myCpys`/`mySrcs`
-  carry the shared entities), and a decomposition needs both mechanisms.
+  with `gathscat`.  The file format has both mechanisms:
+  `cpy_idx`/`src_pe`/`src_idx` are indexed by *ghost offset*, and
+  `myCpys`/`mySrcs` carry the shared entities.
 
   Ghost zones exist even though the shared-point gathscat is what makes the
   kernels correct, because `calc_face_area` writes through `m:s>s2` for every
@@ -78,9 +78,8 @@ enum class Ghost_Depth {
 
 //! Which instance of a shared point, edge or face is designated the SOURCE
 enum class Owner_Rule {
-  /*! The lowest-numbered rank holding it.  Deterministic and symmetric, so no
-      rank has to negotiate; it does concentrate SOURCE duty on low ranks,
-      which is why the alternatives are here to measure against. */
+  /*! The lowest-numbered rank holding it.  Needs no negotiation, but
+      concentrates SOURCE duty on low ranks. */
   LOWEST_RANK,
   //! Whichever candidate rank is so far sourcing the fewest of that kind
   LEAST_LOADED,
@@ -100,14 +99,8 @@ struct Decompose_Options {
 //! Where every instance of one entity kind ended up
 /*! A CSR of locals and a CSR of ghosts, both by rank and both listing global
     indices in ascending order, plus the SOURCE rank of each global entity.
-    Together those are enough to build any rank's mesh, and any rank's view of
-    any other rank's mesh.
-
-    The same two tables are also kept the other way round, keyed by global
-    index.  Building a rank's mesh needs rank-to-entities; deciding which
-    ranks to tell about an entity, and how many share it at all, needs
-    entity-to-ranks, and `extract` is called once per rank, so inverting the
-    layout there would cost every rank a pass over the whole mesh. */
+    The two tables are also kept inverted, keyed by global index, so that
+    `extract`, called once per rank, need not invert them each time. */
 struct Entity_Layout {
   //! Locals of rank `r` are `gid[start[r] .. start[r+1])`, ascending
   std::vector<int> start, gid;
@@ -141,10 +134,8 @@ struct Entity_Layout {
 };
 
 //! The entity kinds, in the order `Mesh` declares them
-/*! This is the order `Decomposition::layouts()` returns and the order
-    everything that walks the kinds generically -- metrics, the cross-rank
-    check, the global-id side-car -- relies on, so it is declared here beside
-    the thing that fixes it. */
+/*! The order `Decomposition::layouts()` returns, which everything that walks
+    the kinds generically relies on. */
 enum Kind { POINT, EDGE, FACE, ZONE, CORNER, SIDE, IOTA, NKINDS };
 
 //! The singular name of `kind`, for reports and for the side-car
@@ -176,9 +167,8 @@ struct Decomposition {
 
 //! Work out what every rank holds, given a zone-to-part map
 /*! `src` must be a serial mesh -- one with no ghost entities of its own.
-    Zones that are not real do not appear in `z2r`: a boundary zone follows the
-    real zone behind its single face, which is resolved here rather than by a
-    `Partitioner`.
+    The entries of `z2r` for zones that are not real are ignored: a boundary
+    zone follows the real zone behind its single face.
 
     Throws `std::invalid_argument` if `nparts < 1`, if `z2r` is the wrong
     length or names a part outside `[0, nparts)`, if `src` already has ghosts,
@@ -191,9 +181,8 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
     Datastore's derived variables are initialized lazily and never invalidated,
     so a mesh that has already been read from is not safe to overwrite.
 
-    Only stored maps are written.  Everything derived -- `m:z>c`, `zcoord`,
-    `point_norm` and the rest -- is left for the Datastore to work out from
-    them, which is also why `Mesh::write` needs nothing else.
+    Only stored maps are written; everything derived is left for the
+    Datastore to work out.
 
     A cut is not a mesh boundary: points on a cut keep their interior mask and
     no phantom sides are invented for cut faces.  Marking them would make

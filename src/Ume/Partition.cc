@@ -140,11 +140,8 @@ void Partitioner::assign(
   z2r.assign(static_cast<std::size_t>(mesh.zones.size()), -1);
   std::vector<int> const real = real_zones(mesh);
 
-  /* The degenerate counts, settled here so that no method has to remember
-     them: everything to part 0 when there is one part, and one zone per part
-     from part 0 up when the zones run out first.  Which is what `split_sorted`
-     does with the same shortage, and what the libraries refuse to do at
-     all -- so the methods below only ever see a count they can honor. */
+  /* Settled here, for every method, because METIS and Mt-KaHyPar decline
+     both one part and more parts than vertices.  Matches `split_sorted`. */
   if (opt.nparts == 1 || real.size() <= static_cast<std::size_t>(opt.nparts)) {
     int p = 0;
     for (int const z : real)
@@ -185,15 +182,9 @@ public:
 
   void do_assign(SOA_Idx::Mesh const &, Options const &opt,
       std::vector<int> const &v, Zone_Map &z2r) const override {
-    /* Dealt over the *real* zones rather than over the raw zone index, so that
-       a mesh whose boundary zones are interleaved with its real ones -- or, as
-       `gen_brick` does it, appended after them -- deals the same way.  A raw
-       `z % nparts` would leave the residue classes of the skipped zones short.
-
-       There is no weighting here and there is deliberately none: this method
-       exists to be the worst case, and dealing by count is the thing that
-       makes almost every face a cut face and the communication graph
-       complete.  It is the method the layout machinery is hardest on. */
+    /* Dealt over the real zones, not the raw zone index, so skipped boundary
+       zones do not leave some parts short.  Deliberately unweighted: this
+       method exists to be the worst case for communication. */
     int p = 0;
     for (int const z : v) {
       z2r[static_cast<std::size_t>(z)] = p;
@@ -216,16 +207,13 @@ public:
     std::vector<int> v = real;
     std::vector<int> const wgt = zone_weights(mesh, opt);
 
-    /* Fisher-Yates, which is a bijection onto the permutations however the
-       draws come out, so no zone can be dropped or placed twice. */
+    /* Fisher-Yates. */
     std::uint64_t state = opt.seed;
     for (std::size_t i = v.size(); i > 1; --i)
       std::swap(v[i - 1], v[bounded_random(state, i)]);
 
-    /* The shuffle only fixes the *order*; the weight balance still comes from
-       `split_sorted`, so `random` is a partition that is as badly shaped as
-       round-robin and as well balanced as the geometric methods.  Keeping the
-       two effects apart is what makes it a useful control. */
+    /* The shuffle fixes only the order; `split_sorted` still balances the
+       weight, which is what makes this a control for shape alone. */
     std::vector<double> key(static_cast<std::size_t>(mesh.zones.size()), 0.0);
     for (std::size_t i = 0; i < v.size(); ++i)
       key[static_cast<std::size_t>(v[i])] = static_cast<double>(i);
@@ -326,11 +314,9 @@ std::unique_ptr<Partitioner> make(std::string_view name) {
   Method const *const m = find_method(name);
   if (!m || !m->available)
     return nullptr;
-  /* Each factory recognizes its own names and passes on the rest, so a new
-     family of methods is a new file plus one line here.  A name that is in
-     the table and in none of the factories is a table entry somebody forgot
-     to implement, and comes back as nullptr -- which `ume_partition` reports
-     the same way as an unknown method rather than crashing on it. */
+  /* Each factory recognizes its own names and returns nullptr for the rest,
+     so a new family of methods is a new file plus one line here.  A table
+     entry no factory implements comes back as nullptr. */
   if (auto p = make_ordered(*m))
     return p;
   if (auto p = make_geometric(*m))

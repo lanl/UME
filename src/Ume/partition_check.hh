@@ -14,25 +14,16 @@
 
   Consistency checks that need more than one partition to see.
 
-  `mesh_audit` reads one mesh and can only ask whether its parallel bookkeeping
-  is well formed -- indices in range, comm types in the enumeration, no rank
-  naming itself.  It cannot ask the question that actually matters, which is
-  whether the ranks agree with each other, because the entity a `src_idx`
-  names lives in a mesh the audit never sees.  That is what these checks are
-  for, and they are the reason a decomposition can be believed.
-
-  Four things are checked, in increasing order of how badly they hurt when
-  wrong:
+  `mesh_audit` sees one mesh, so it cannot check that the ranks agree with
+  each other.  Four things are checked:
 
   - **The neighbor lists pair up.**  Every `myCpys` entry naming rank P has
     exactly one `mySrcs` counterpart on P naming this rank, of the same
     length, and the entities it names are COPY or GHOST here and SOURCE there.
   - **The pairing is positional.**  `myCpys[P].elements[j]` here and
     `mySrcs[R].elements[j]` there are the *same entity*.  `Comm::Buffers`
-    packs and unpacks by position, so an agreement on lengths with a
-    disagreement on order is a silent permutation of the data on the wire --
-    the one failure MPI would turn into quietly wrong physics rather than a
-    crash, and the only one worth building this file for.
+    packs and unpacks by position, so a disagreement on order is a silent
+    permutation of the data on the wire.
   - **Ghost sources are real.**  A ghost's `{src_pe, src_idx}` names an entity
     in the real index range of that rank, which is that same entity.
   - **The ranks reassemble.**  Counting each entity once -- on its SOURCE rank
@@ -54,11 +45,9 @@
   | face | the endpoints of the real sides on it |
   | zone | the points of its corners |
 
-  Those are bit-identical between ranks, because `extract` copies `pcoord`
-  rather than recomputing it, so the comparisons are exact and no tolerance
-  is involved.  Derived geometry (`fcoord`, `zcoord`) is deliberately not used:
-  it is filled on ghosts by a scatter that has not happened here, so it would
-  compare garbage against a real value.
+  Those are bit-identical between ranks, because `extract` copies `pcoord`,
+  so the comparisons are exact.  Derived geometry (`fcoord`, `zcoord`) is not
+  used: on ghosts it needs a scatter that has not happened here.
 
   A ghost is compared by containment rather than equality.  A rank imports
   only the part of a ghost zone that touches points it already holds, so the

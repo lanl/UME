@@ -144,12 +144,7 @@ int main(int argc, char *argv[]) {
      anything touches the Datastore. */
   Ume::initialize(argc, argv);
   int status = 0;
-  /* Brick::build() reports a spec it cannot honor (including one with more
-     cells or sides than the mesh's int indices can address) with
-     std::invalid_argument and a topology it cannot close with
-     std::logic_error.  Letting either escape main() would end the run in
-     terminate() with no "gen_brick:" line and without reaching
-     Ume::finalize(). */
+  /* Caught so that Ume::finalize() is still reached. */
   try {
     Mesh mesh;
     Ume::attach_serial_transport(mesh);
@@ -178,8 +173,6 @@ int main(int argc, char *argv[]) {
       } else {
         mesh.write(os);
         os.close();
-        /* A write/read round trip is nearly free, and Mesh::operator== is a
-           complete check of everything that lands in the file. */
         Mesh check;
         std::ifstream is(outfile);
         check.read(is);

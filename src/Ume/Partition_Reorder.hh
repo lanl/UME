@@ -12,46 +12,17 @@
 /*!
   \file Ume/Partition_Reorder.hh
 
-  Which rank each part is given, once the parts are decided.
+  Which rank each part is given, once the parts are decided: a permutation
+  `part -> rank` that puts heavy neighbours close together on the machine.
 
-  A partitioning method answers *what goes together*; it says nothing about
-  where the resulting parts sit on a machine, and the launcher numbers ranks
-  `0..N-1` in whatever order it likes.  On a machine where a hop between two
-  nodes costs more than a hop inside one -- which is every machine UME runs on
-  -- those two questions have different answers, and this file holds the
-  second one: a permutation `part -> rank` that puts heavy neighbours close
-  together.
+  Renaming the parts leaves the zones, the duplicated points and the total
+  traffic unchanged, but not the comm matrix: `Owner_Rule::LOWEST_RANK` picks
+  the SOURCE of a shared entity by rank number, so renaming moves it.  Hence
+  `place_ranks` rebuilds and re-measures rather than trusting the prediction.
 
-  ### It is a relabelling, but not quite only a relabelling
-
-  `apply_rank_order` renames the parts in a `Zone_Map`, so the same zones stay
-  together, the same points are duplicated, and the same number of elements
-  goes on the wire.  Everything the methods compete over is therefore
-  invariant under it, and this cannot make a decomposition worse -- or
-  better -- in any of those terms.
-
-  What is *not* invariant is which rank sends and which receives.
-  `Owner_Rule::LOWEST_RANK` names the SOURCE of a shared entity by rank
-  number, so an entity held by three ranks is a star centred on the
-  lowest-numbered of them, and renaming moves the centre: the comm matrix
-  changes shape, and with it the neighbour counts, while its total does not.
-
-  That is why `place_ranks` rebuilds and re-measures rather than trusting
-  `hop_cost` of the order it chose.  The prediction is close -- within a
-  fraction of a percent on everything measured here -- but "never worse than
-  the numbering you had" is worth having exactly, and it costs one more
-  `measure()` to have it as a fact rather than as a model.
-
-  ### The machine model
-
-  A `Machine` is a tree of equal-sized groups over consecutively numbered
-  ranks: `4x2` is four ranks per node and two nodes per switch.  That is
-  coarse, deliberately.  A real network is not a balanced tree, its distances
-  are not integers, and a site's rank-to-node mapping is a scheduler policy
-  rather than a property of the hardware -- so a more detailed model would be
-  more precisely wrong.  What the tree does capture is the one distinction
-  that dominates: traffic that stays inside a node against traffic that does
-  not.
+  A `Machine` is a deliberately coarse tree of equal-sized groups over
+  consecutively numbered ranks; what it captures is on-node against off-node
+  traffic.
 */
 
 #ifndef UME_PARTITION_REORDER_HH
@@ -97,22 +68,15 @@ Machine parse_machine(std::string_view spec, int nranks);
 
 //! What one exchange sweep costs on `mach`, in element-hops
 /*! \f$\sum_{a \neq b} \mathrm{sent}(a,b) \cdot d(\mathrm{order}[a],
-    \mathrm{order}[b])\f$ -- the elements on the wire weighted by how far each
-    one travels.  `order` maps part to rank and must be a permutation of
-    `m.nparts` distinct ranks in `[0, mach.nranks)`.
-
-    Zero on a flat machine, whatever the order, because nothing there is
-    farther away than anything else. */
+    \mathrm{order}[b])\f$.  `order` maps part to rank and must hold
+    `m.nparts` distinct ranks in `[0, mach.nranks)`. */
 std::int64_t hop_cost(
     Metrics const &m, Machine const &mach, std::span<int const> order);
 
 //! Choose a rank order, and measure what it really achieved
-/*! `reorder_ranks` chooses from the comm matrix of the decomposition as it is
-    numbered now, and applying its answer moves the SOURCE of every shared
-    entity -- see the note at the top of this file.  So the chosen order is
-    applied, the decomposition rebuilt and measured, and the identity kept
-    instead unless the rebuilt cost really is lower.  `before` and `after` are
-    both measured numbers, and `after <= before` always.
+/*! The order `reorder_ranks` chooses is applied, the decomposition rebuilt
+    and measured, and the identity kept unless the rebuilt cost is lower.
+    `before` and `after` are both measured, and `after <= before`.
 
     `z2r` must be a map `build_decomposition` accepts. */
 struct Rank_Order {
@@ -128,16 +92,10 @@ Rank_Order place_ranks(SOA_Idx::Mesh const &src, Zone_Map const &z2r,
 /*! Greedy placement -- heaviest part first, then whichever unplaced part is
     most strongly tied to what is already down, into the free rank that costs
     least -- followed by pairwise swaps until no swap improves.  The identity
-    order is refined the same way, and the cheaper of the two is returned, so
-    the result is never worse than the order the method produced; ties go to
-    the identity, which is what makes a flat machine leave the numbering
-    alone.
-
-    The refinement terminates because the cost is a non-negative integer that
-    strictly decreases at every swap, so no iteration cap appears here.  It
-    costs \f$O(\mathrm{nparts}^3)\f$, over the rank count rather than over the
-    mesh -- a thousand ranks is well under a second, and a thousand ranks is
-    a large job.
+    order is refined the same way, and the cheaper of the two is returned,
+    ties going to the refined identity.  A flat machine, or fewer than two
+    parts, returns the identity untouched.  Each swap sweep costs
+    \f$O(\mathrm{nparts}^3)\f$.
 
     This is a quadratic assignment problem, so nothing here is optimal; what
     is promised is only `hop_cost(result) <= hop_cost(identity)`. */

@@ -15,13 +15,9 @@
   The `<base>.NNNNN.gid` side-car: what each local entity of a partition was
   called in the mesh it came from.
 
-  A `.ume` file says nothing about where its entities sat in the serial mesh --
-  the format has no place to put it, and adding one would change what every
-  existing file means.  But comparing a partitioned run against a serial one
-  needs exactly that, on both ends: the two runs have to perturb the *same*
-  zone, and the answers have to be lined up zone for zone.  So the mapping goes
-  beside the mesh in its own file, written only when asked for
-  (`ume_partition --global-ids`), and nothing in the library depends on it.
+  The `.ume` format has no place for this, and comparing a partitioned run
+  against a serial one needs it, so it goes beside the mesh in its own file,
+  written only when asked for (`ume_partition --global-ids`).
 
   The format is text, one section per entity kind in the order
   `Decomposition::layouts()` lists them:
@@ -81,14 +77,10 @@ struct Global_Ids {
 void write_global_ids(Decomposition const &d, int pe, std::ostream &os);
 
 //! Read a side-car back
-/*! Throws `std::runtime_error` if the stream does not hold one: a partition
-    read together with the wrong side-car would silently compare the wrong
-    entities, which is the one outcome worth being loud about. */
+/*! Throws `std::runtime_error` if the stream does not hold one. */
 Global_Ids read_global_ids(std::istream &is);
 
 //! `<base>.NNNNN.<ext>`, the per-rank naming `txt2bin` established
-/*! A partition and its side-car have to be found by the same rule, so the rule
-    lives in one place. */
 std::string rank_file(std::string_view base, int pe, std::string_view ext);
 
 } // namespace Part

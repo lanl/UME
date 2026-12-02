@@ -18,10 +18,7 @@
   Anything a `--seed` is supposed to reproduce must draw from these and not
   from `std::shuffle` or `std::uniform_int_distribution`: neither has a
   specified algorithm, so the same seed gives different results under
-  libstdc++ and libc++, and a seed would only reproduce a run on the machine
-  that made it.  Where a shuffle is wanted, write Fisher-Yates out -- it is a
-  bijection onto the permutations however the draws come out, so nothing can
-  be dropped or placed twice.
+  libstdc++ and libc++.
 */
 
 #ifndef UME_RANDOM_HH
@@ -29,11 +26,8 @@
 
 #include <cstdint>
 
-/* SplitMix64 is defined on wrapping 64-bit arithmetic: its additions and
-   multiplications overflow by design, and clang's -fsanitize=integer, which a
-   UME_SANITIZE build turns on because unsigned wraparound is so often a bug in
-   index arithmetic, would report every step.  The check is turned off for this
-   one function and stays on for the rest of the file. */
+/* SplitMix64 wraps by design; without this, the -fsanitize=integer of a
+   UME_SANITIZE build would report every step. */
 #if defined(__clang__)
 #define UME_WRAPS_BY_DESIGN \
   __attribute__((no_sanitize("unsigned-integer-overflow")))

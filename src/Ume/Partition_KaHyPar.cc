@@ -13,33 +13,13 @@
   \file Ume/Partition_KaHyPar.cc
 
   `kahypar`, `kahypar-quality`, `kahypar-det`: the hypergraph handed to
-  Mt-KaHyPar, minimizing the connectivity metric.
+  Mt-KaHyPar, minimizing the connectivity metric.  Only `kahypar-det` honors
+  `Options::seed`; see there.
 
-  This is the method the whole exercise exists to measure against.  Every
-  other partitioner here minimizes something *correlated* with UME's
-  communication -- cut faces, a volume surrogate, surface area -- whereas
-  \f$\sum(\lambda-1)\f$ over `Zone_Hypergraph`'s nets is the count of doubles
-  on the wire itself, so this method optimizes the number the report prints
-  rather than a stand-in for it.  Whether that is worth its dependency is the
-  experiment, and `test_partition.cc` runs it.
-
-  Three methods rather than one because Mt-KaHyPar's presets differ in a way
-  that matters to this project beyond quality: `DEFAULT` and `QUALITY` refine
-  in parallel and race, so the same seed on the same mesh gives a *different*
-  partition run to run, and only `DETERMINISTIC` keeps the promise
-  `Options::seed` makes.  What determinism costs in quality is exactly the
-  sort of thing worth being able to measure.
-
-  Two cautions if you touch this file.  Mt-KaHyPar's C header exports
-  unscoped ALL-CAPS enumerators -- `CUT`, `KM1`, `DEFAULT`, `QUALITY`,
-  `EPSILON`, `SUCCESS` and, most awkwardly, `METIS` -- so this file must not
-  include `metis.h` as well, and must not name anything of its own briefly.
-  And `mt_kahypar_hypernode_id_t` is 64 bits wide against UME's `int`, which
-  makes the marshalling discipline mandatory rather than defensive.
-
-  The whole file compiles away when the build was configured without
-  Mt-KaHyPar, leaving a factory that recognizes nothing; `Partition_METIS.cc`
-  explains why that is the shape.
+  Mt-KaHyPar's C header exports unscoped ALL-CAPS enumerators -- `CUT`, `KM1`,
+  `DEFAULT`, `QUALITY`, `EPSILON`, `SUCCESS` and `METIS` -- so this file must
+  not include `metis.h` as well, and must not name anything of its own
+  briefly.  `mt_kahypar_hypernode_id_t` is 64 bits wide against UME's `int`.
 */
 
 #include "Ume/Partition.hh"
@@ -159,9 +139,6 @@ public:
 
   void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
       std::vector<int> const &real, Zone_Map &z2r) const override {
-    /* Mt-KaHyPar declines one part and more parts than vertices; `assign()`
-       has answered both before this is reached, so every count that arrives
-       here is one the library will take. */
     Zone_Hypergraph const h = build_zone_hypergraph(mesh, opt);
 
     /* A hypergraph with no nets has nothing to minimize -- no two real zones
@@ -196,8 +173,7 @@ public:
     auto const vwgt = marshal<mt_kahypar_hypernode_weight_t>(h.vwgt, 1);
 
     /* Each handle is taken only once the call that produced it has been
-       checked: a failed call has nothing to free, and freeing the null
-       handle it hands back would be a second guess at the library. */
+       checked: a failed call has nothing to free. */
     mt_kahypar_error_t err{};
     /* The hypergraph is built through the context because the library keeps
        different data structures for different presets, so the two have to

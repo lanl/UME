@@ -16,12 +16,6 @@
   boxes, recursive bisection, and space-filling curves.  Every one of them
   reduces to sorting the zone centroids by some key and handing the order to
   `split_sorted`, and they differ only in the key.
-
-  The building blocks the keys are built from -- `centroid_extent`,
-  `dims_create`, `principal_axis`, `morton_index` and `hilbert_index` -- are
-  declared in `Partition.hh` rather than kept file-local, because each is a
-  self-contained numerical routine that is worth testing on its own terms
-  instead of only through the partitions it produces.
 */
 
 #include "Ume/Partition.hh"
@@ -180,9 +174,7 @@ Vec3 dominant_eigenvector(std::array<std::array<double, 3>, 3> a) {
   Vec3 dir = vec[best];
   normalize(dir);
 
-  /* An eigenvector is only defined up to sign, and the sign the rotations
-     happen to leave is an accident.  Pin it down so that a mesh and the same
-     mesh with its zones renumbered give the same cuts, not mirrored ones. */
+  /* The sign the rotations leave is arbitrary; pin it. */
   std::size_t lead = 0;
   for (std::size_t i = 1; i < 3; ++i)
     if (std::abs(dir[i]) > std::abs(dir[lead]))
@@ -244,9 +236,7 @@ Vec3 principal_axis(std::span<int const> v, DS_Types::VEC3V_T const &zcoord,
 
 std::uint64_t morton_index(std::array<std::uint32_t, 3> const &q, int bits) {
   /* One bit of each axis per level, most significant level first.  The
-     bit-twiddled version of this is a well known page of magic constants; at
-     one call per zone of a one-off setup pass it buys nothing worth the
-     reader's time. */
+     magic-constant version is not worth it at one call per zone of setup. */
   std::uint64_t m = 0;
   for (int j = bits - 1; j >= 0; --j)
     for (std::size_t i = 0; i < 3; ++i)
@@ -351,12 +341,9 @@ struct Grid_Scratch {
 };
 
 //! Split `v` along each level in turn, into `first_part + [0, prod(levels))`
-/*! The split at each level is by centroid *weight*, not by position, so the
-    cuts of one level need not line up between the groups of the level above:
-    a column with heavier zones in it gets shorter boxes.  That staircase is
-    the point -- it is what keeps a grid method balanced on a mesh whose zone
-    cost varies -- and it costs nothing, because the decomposition never
-    assumes a part is a box. */
+/*! The split at each level is by *weight*, so the cuts of one level need not
+    line up between the groups of the level above.  That staircase is
+    intended: it keeps the grid balanced when zone cost varies. */
 void split_grid(std::vector<int> const &v, std::span<int const> wgt,
     std::span<Level const> levels, int first_part, Grid_Scratch &scratch,
     Zone_Map &z2r) {
@@ -410,9 +397,7 @@ public:
     std::array<int, 3> const dims =
         dims_create(opt.nparts, centroid_extent(v, zcoord), naxes_);
 
-    /* Undivided axes drop out, so a `pencil` of a flat mesh and a `slab` are
-       the same one-level split rather than two levels one of which is a
-       no-op. */
+    /* Undivided axes drop out, so a `pencil` of a flat mesh is a `slab`. */
     std::vector<Level> levels;
     for (int d = 0; d < 3; ++d)
       if (dims[static_cast<std::size_t>(d)] > 1)
@@ -447,16 +432,10 @@ struct Bisect_Scratch {
 };
 
 //! Cut `v` in two along `direction(v)`, and each half again, `k` parts in all
-/*! The direction is chosen afresh for every piece -- that is the difference
-    between this and a grid method, and what lets it follow a mesh that is not
-    a box.
-
-    An odd `k` has to be split unevenly, and the ratio is taken by splitting
-    `k` ways and keeping the first `k1` groups rather than by aiming at a
-    weight fraction directly.  That buys two things from `split_sorted`: the
-    halves are in the ratio `k1 : k - k1` by weight, and each of the `k` groups
-    is non-empty whenever there are at least `k` zones, so each half arrives at
-    its own recursion with at least as many zones as it has parts to fill. */
+/*! The halves are taken by splitting `k` ways and keeping the first `k1`
+    groups, not by aiming at a weight fraction: `split_sorted` then makes the
+    halves `k1 : k - k1` by weight, and each half arrives at its recursion with
+    at least as many zones as parts whenever `v` has at least `k`. */
 void bisect(std::vector<int> const &v, std::span<int const> wgt,
     DS_Types::VEC3V_T const &zcoord,
     std::function<Vec3(std::span<int const>)> const &direction, int first_part,
@@ -491,10 +470,8 @@ void bisect(std::vector<int> const &v, std::span<int const> wgt,
 //! Cut the mesh in two, and each half again, choosing a direction each time
 class Recursive : public Partitioner {
 public:
-  /*! `inertial` picks each cut normal to the principal axis of the piece being
-      cut rather than to its longest *coordinate* axis, which is what lets it
-      follow a mesh whose long direction is not an axis of the coordinate
-      system. */
+  /*! `inertial` cuts normal to the principal axis of each piece (`rib`)
+      rather than to its longest coordinate axis (`rcb`). */
   Recursive(bool inertial, char const *name, char const *describe)
       : inertial_{inertial}, name_{name}, describe_{describe} {}
 
@@ -544,10 +521,8 @@ public:
     auto const &zcoord = zone_centroids(mesh);
     std::vector<int> const wgt = zone_weights(mesh, opt);
 
-    /* Put the centroids on the curve's lattice.  The box is the mesh's own,
-       so the resolution goes where the zones are rather than where the origin
-       is; an axis with no extent at all quantizes to zero and contributes
-       nothing to the ordering, which is what a flat mesh wants. */
+    /* Quantize the centroids over their own bounding box; an axis with no
+       extent quantizes to zero and drops out of the ordering. */
     auto const [lo, hi] = centroid_bounds(v, zcoord);
     double const top = static_cast<double>((1u << CURVE_BITS) - 1u);
     std::array<double, 3> scale{0.0, 0.0, 0.0};

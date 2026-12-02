@@ -30,10 +30,8 @@ struct Mesh_Base {
 };
 
 //! Attach a process-local (no-op) Transport to `mesh`
-/*! Derived variables call `scatter()`, which dereferences `Mesh_Base::comm`,
-    so a mesh must have a Transport attached before its Datastore is used.
-    Every mesh attached this way shares one `Comm::Dummy_Transport`, which is
-    stateless. */
+/*! Every mesh attached this way shares one stateless
+    `Comm::Dummy_Transport`. */
 void attach_serial_transport(Mesh_Base &mesh);
 
 } // namespace Ume

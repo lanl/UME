@@ -16,10 +16,8 @@
   seed on the rim of the piece being split.  `bfs-kl` is the same thing with
   every cut then walked over by Kernighan--Lin.
 
-  Nothing here reads a coordinate.  That is the whole point of the method --
-  the parts follow the mesh's connectivity rather than its shape -- and it is
-  also what makes it the zero-dependency stand-in for the library methods,
-  which minimize the same quantity by better means.
+  Nothing here reads a coordinate: the parts follow the mesh's connectivity,
+  not its shape.
 */
 
 #include "Ume/Partition.hh"
@@ -71,11 +69,9 @@ struct Carve_Scratch {
 };
 
 //! A vertex out on the rim of the untaken part of node `node`
-/*! One BFS sweep through the node from the first vertex left in it: the
-    vertex it ends on is on the rim rather than in the middle.  Which matters,
-    because a region grown from the middle leaves the rest of the node as a
-    ring around itself, and a ring is both longer to bound and easily broken
-    in two, where a region grown from the rim leaves it in one piece.
+/*! One BFS sweep through the node from the first vertex left in it ends on
+    the rim.  A region grown from the middle would leave the rest of the node
+    as a ring, which is longer to bound and easily broken in two.
 
     A vertex the sweep never reaches stays at `FAR` and wins outright, so a
     node that falls into several pieces gets the region restarted in one of
@@ -141,9 +137,7 @@ void grow_region(Zone_Graph const &g, std::span<int const> v, int node,
 
   /*! What taking `u` into the region would do to its boundary: the edge
       weight it would bury, less the edge weight it would expose.  Ranking by
-      the pull alone would take a well-connected vertex however much new
-      boundary came with it, and that is the difference between a cut that
-      flattens itself out and one that wanders. */
+      the pull alone makes the cut wander. */
   auto gain_of = [&s](int u) {
     return 2 * s.pull[static_cast<std::size_t>(u)] -
         s.deg[static_cast<std::size_t>(u)];
@@ -167,9 +161,7 @@ void grow_region(Zone_Graph const &g, std::span<int const> v, int node,
       s.pull[n] += w[j];
       /* A vertex's gain towards the region only ever rises, so the entry
          pushed here is the highest for that vertex and comes out first; the
-         ones underneath are recognised by their stale gain and dropped.
-         Rewriting the queue instead would cost a search per neighbor per
-         step. */
+         ones underneath are recognised by their stale gain and dropped. */
       frontier.push(std::pair{gain_of(nbr[j]), -nbr[j]});
     }
   };
@@ -193,9 +185,8 @@ void grow_region(Zone_Graph const &g, std::span<int const> v, int node,
     int u = best();
     if (u < 0)
       /* The node is in more than one piece and the region has filled the one
-         it started in.  Carry on in another rather than stop short: a region
-         in two pieces is a worse answer than one, but a part left light is a
-         worse answer than either. */
+         it started in.  Carry on in another: a region in two pieces is better
+         than a part left light. */
       u = rim_of(g, node, s);
     take(u);
   }
@@ -203,48 +194,26 @@ void grow_region(Zone_Graph const &g, std::span<int const> v, int node,
 
 /*! @name Kernighan--Lin refinement of one grown cut
 
-    A grown region stops the moment it is heavy enough, so its boundary is
-    wherever the frontier happened to be at that step: the greedy grows a shell
-    before it grows a slab, and a cut can settle on the wrong one of a piece's
-    two natural planes.  What it cannot do is go back, and going back is all
-    this is.
-
-    **Why swaps rather than single moves.**  The balance this method promises
-    -- every part within one zone's weight of the mean -- comes from each grown
-    region stopping on the *first* vertex to reach its cumulative target, which
-    leaves the weight sitting right against the bottom of the window it is
-    allowed.  A Fiduccia--Mattheyses pass moves one vertex at a time and would
-    step straight out of that window on its first move in one of the two
-    directions, so it could only ever push the cut one way.  A swap is weight
-    neutral whenever the two zones weigh the same and nearly so when they do
-    not, which is why the algorithm this wants is the older one. */
+    Swaps rather than Fiduccia--Mattheyses single moves: a grown region's
+    weight sits at the bottom of its balance window, so a single move in one
+    of the two directions would leave the window at once.  A swap is weight
+    neutral whenever the two zones weigh the same. */
 ///@{
 
 //! How many of the best candidates on each side a swap is chosen from
-/*! Kernighan--Lin as published examines every pair, which is quadratic in the
-    boundary per swap and cubic per sweep.  Ranking each side by its own gain
-    and pairing only the top few costs a constant instead, and what makes that
-    a fair ranking rather than an arbitrary one is that the pair term
-    `2 * c(a, b)` is a correction to `d[a] + d[b]` rather than the leading
-    behaviour: it is zero for the great majority of pairs, because two vertices
-    on opposite sides of a cut usually do not share a face.
+/*! Kernighan--Lin as published examines every pair.  Pairing only the top
+    few of each side by its own gain is fair because the pair term
+    `2 * c(a, b)` is zero for most pairs: two vertices on opposite sides of a
+    cut usually do not share a face.
 
-    Eight is where the quality stops being worth the arithmetic rather than
-    where it stops improving.  On a 40x30x24 half-tet brick at sixteen parts:
-    unrefined `bfs` cuts 14583 faces, a width of 1 -- pair the best of each
-    side and accept it -- cuts 14550 and is thus worth nothing at all, 8 cuts
-    12239, and 32 cuts 11485.  But the pair loop is quadratic in this number
-    and runs once per swap, so 32 adds ten seconds to a run in which 8 adds
-    none that can be measured against the cost of reading the mesh. */
+    Tuned on a 40x30x24 half-tet brick at sixteen parts: faces cut are 14583
+    unrefined, 14550 at width 1, 12239 at 8, 11485 at 32, but 32 costs ten
+    seconds where 8 costs nothing measurable. */
 inline constexpr int KL_WIDTH = 8;
 
 //! How many sweeps over one cut to make before giving up on it
-/*! A sweep that improves a cut leaves a different cut to sweep again, and the
-    next one finds more.  Measured on a 12x10x8 half-tet brick summed over 2,
-    3, 4, 8 and 16 parts: one sweep per cut leaves 2147 faces cut, two 1905,
-    three 1784, and from there on it sits at 1786 and stops moving.  A sweep
-    that gains nothing stops the loop, so this is a ceiling rather than a
-    count. */
+/*! A ceiling, not a count: a sweep that gains nothing stops the loop.  On a
+    12x10x8 half-tet brick the cut stops improving after three sweeps. */
 inline constexpr int KL_SWEEPS = 8;
 
 //! The weight of the edge between `a` and `b`, or 0 if they do not share one
@@ -260,15 +229,9 @@ int edge_weight(Zone_Graph const &g, int a, int b) {
 /*! Every vertex may be moved once.  The sweep swaps a vertex of each half at a
     time, best first, locking both and letting the running total go negative;
     what it keeps at the end is the prefix of that sequence with the highest
-    cumulative gain, which is the one thing that makes this more than a greedy.
-
-    It therefore runs on to the end of the boundary rather than stopping after
-    a run of losing swaps.  Cutting it off there was tried and gives up most of
-    the method: on the 12x10x8 brick a cap of 64 consecutive losing swaps left
-    1958 faces cut against the full sweep's 1786.  A constant cap is the wrong
-    shape whatever its value, because how far past the first hill the winning
-    position lies grows with the boundary, and the boundary grows with the
-    mesh.
+    cumulative gain.  It deliberately runs to the end of the boundary: a
+    constant cap on consecutive losing swaps gives up most of the gain, since
+    how far past the first hill the best prefix lies grows with the mesh.
 
     `wlow` is the weight of the low half, updated in place, and is held inside
     `[lo, hi]` throughout -- so a rolled-back sweep leaves both the cut and the
@@ -436,21 +399,14 @@ void refine_cut(Zone_Graph const &g, std::span<int const> v, int node,
 ///@}
 
 //! Split `v` in two, and each half again, until every part has its zones
-/*! The cut at each level is grown rather than sorted, which is the whole
-    point of the method: nothing here reads a coordinate, so the parts follow
-    the mesh's connectivity and not its shape.  Whether that is worth having
-    is a question about the mesh -- on a brick the geometric methods know the
-    answer already, and on a mesh that doubles back on itself they do not.
-
-    Each split aims at a *cumulative* target -- the weight that should have
+/*! Each split aims at a *cumulative* target -- the weight that should have
     been placed once every part below `a + k1` is full -- rather than at a
-    share of the node in front of it.  Because a region always stops on the
-    first vertex that reaches its target, every one of those cumulative
-    boundaries lands within one zone's weight above its ideal, and a part's
-    own weight is the difference of two of them: within one zone's weight of
-    the mean, which is the bound `split_sorted` gives the methods that sort.
-    Aiming at a share of the node would let each level's rounding accumulate
-    into the next instead. */
+    share of the node in front of it, so that rounding does not accumulate
+    from level to level.  A region stops on the first vertex that reaches its
+    target, so each cumulative boundary lands within one zone's weight above
+    its ideal -- unless the count bounds in `grow_region` force it off -- and a
+    part, the difference of two boundaries, within one zone's weight of the
+    mean. */
 void carve(Zone_Graph const &g, std::vector<int> const &v, int a, int k,
     int node, int np, std::int64_t total, Carve_Scratch &s,
     std::vector<int> &part) {

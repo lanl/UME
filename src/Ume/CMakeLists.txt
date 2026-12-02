@@ -3,10 +3,7 @@
 #############################################################################
 # The basic Ume library
 #############################################################################
-# Comm_Loopback gives every rank of a decomposition its own stack, because
-# Transport::exchange is called from the middle of a kernel and cannot be
-# deferred.  That is the only thing here that needs threads, and it needs them
-# unconditionally: it is not an optional feature.
+# Comm_Loopback runs each rank of a decomposition on its own thread.
 find_package(Threads REQUIRED)
 
 #set(CMAKE_CXX_CLANG_TIDY
@@ -70,9 +67,7 @@ add_library(Ume
   Datastore.cc
   Decompose.cc
   Global_Ids.cc
-  # Partition_Impl.hh is private glue between these five, and so is not in
-  # UME_INCLUDE_FILES above: it is not installed and nothing outside the
-  # library may include it.
+  # Private to the library, so not in UME_INCLUDE_FILES: not installed.
   Partition_Impl.hh
   Partition.cc
   Partition_BFS.cc

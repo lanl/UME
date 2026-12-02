@@ -15,32 +15,14 @@
   What a decomposition costs, in the terms the kernels actually pay.
 
   Everything here is computed from a `Decomposition` and the serial mesh
-  alone.  No partition mesh is built, so sweeping a dozen methods across a
-  dozen rank counts with `--no-write` is cheap, and the numbers are available
-  before deciding whether the split is worth writing out.
+  alone; no partition mesh is built.
 
-  ### The headline number is `duplicated` for points
-
-  A point held by \f$\lambda(p)\f$ ranks needs \f$\lambda(p)-1\f$ copies, and
-  each copy is one element in one direction of `points.gathscat`.  So
-  \f$\sum_p (\lambda(p)-1)\f$ is not a surrogate for UME's communication -- it
-  is exactly the number of point elements on the wire.  `gradzatz` does a
-  `DBLV` and a `VEC3V` gathscat plus a `VEC3V` scatter, so bytes per call are
-  about \f$88\sum_p(\lambda(p)-1)\f$; `report` prints that, because it is a
-  number to put next to a stopwatch.
-
-  `max_neighbors` deserves equal billing.  It is the latency-bound half of the
-  story: a scattered zone map drives it to \f$N-1\f$ while a blocked one holds
-  it near 26, at very similar volume.
-
-  ### One measure, two mechanisms
-
-  Points, edges and faces on a cut are duplicated into the real index range of
-  every rank that touches them, so their \f$\lambda\f$ is how many ranks hold
-  them.  Zones, corners and sides are strictly partitioned and shadowed by
-  ghosts, so their \f$\lambda-1\f$ is how many ghost copies exist.  Both are
-  reported in the same column because both are elements moved per exchange;
-  the distinction is `Decompose.hh`'s subject, not this file's.
+  The headline number is `duplicated` for points.  A point held by
+  \f$\lambda(p)\f$ ranks needs \f$\lambda(p)-1\f$ copies, each one element in
+  one direction of `points.gathscat`, so \f$\sum_p (\lambda(p)-1)\f$ is the
+  number of point elements on the wire, not a surrogate for it.
+  `max_neighbors` is the latency half: a scattered zone map drives it to
+  \f$N-1\f$ at much the same volume as a blocked one.
 */
 
 #ifndef UME_PARTITION_METRICS_HH
@@ -72,11 +54,8 @@ struct Kind_Metrics {
       one the kernels visit -- `gradzatp` runs over all of them and takes the
       `mask == -1` branch on the boundary ones.  For a ghosted kind it is
       `real`, because a `mask < 1` zone is a phantom that the kernels skip.
-
-      The distinction is not pedantry: on a brick only the strictly interior
-      points have `mask >= 1` -- six of sixty on a 4x3x2 -- so a point
-      imbalance taken over `real` would be measuring the mesh's surface
-      rather than the decomposition. */
+      On a brick only the strictly interior points have `mask >= 1`, so a
+      point imbalance over `real` would measure the mesh's surface. */
   std::vector<long> load;
   //! Entities in each rank's ghost index range
   std::vector<long> ghost;
@@ -107,9 +86,7 @@ struct Metrics {
   int nparts{0};
   std::array<Kind_Metrics, NKINDS> kinds;
 
-  /*! Faces with a real zone on each side, cut or not.  A property of the mesh
-      rather than of the decomposition, so it is the denominator the methods
-      compete over; `report` prints `cut_faces` "of" this. */
+  //! Faces with a real zone on each side, cut or not
   long interior_faces{0};
   //! Those interior faces whose two zones are on different ranks
   long cut_faces{0};
@@ -121,9 +98,8 @@ struct Metrics {
   int max_neighbors{0};
   double mean_neighbors{0.0};
 
-  /*! Shared points over held points, per rank: the fraction of a rank's
-      points that sit on a cut.  Dimensionless, so it compares across rank
-      counts, and it is what falls when a method makes rounder subdomains. */
+  /*! Shared points over held points, per rank, over the ranks that hold any:
+      the fraction of a rank's points that sit on a cut. */
   double max_surface_to_volume{0.0}, mean_surface_to_volume{0.0};
 
   //! Elements sent from each rank to each other, all kinds, row-major
@@ -145,8 +121,6 @@ Metrics measure(SOA_Idx::Mesh const &src, Decomposition const &d);
 void report(Metrics const &m, std::ostream &os);
 
 //! Write the column names `report_csv` writes values for
-/*! Kept separate so a sweep writes one header and then appends a row per
-    `(method, nparts)`, which is directly plottable. */
 void report_csv_header(std::ostream &os);
 
 //! Append one comma-separated row, labelled with the method that produced it

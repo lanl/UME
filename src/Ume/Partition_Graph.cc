@@ -54,8 +54,6 @@ std::span<int const> Zone_Graph::weights(int v) const {
 namespace {
 
 //! Number the real zones of `mesh` from 0: `v2z` ascending, `z2v` its inverse
-/*! Both graphs number their vertices this way, so a vertex means the same
-    zone in either and one's answer can be read against the other's. */
 std::pair<std::vector<int>, std::vector<int>> compact_real_zones(
     SOA_Idx::Mesh const &mesh) {
   std::vector<int> v2z = real_zones(mesh);
@@ -165,9 +163,8 @@ Zone_Graph build_zone_graph(SOA_Idx::Mesh const &mesh, Options const &opt) {
 
   std::vector<int> const fwgt = face_weights(mesh, opt);
 
-  /* Both directions of every edge, then sorted and merged: one pass, no
-     per-vertex containers, and the merge is what folds a repeated zone pair
-     into a single weighted edge. */
+  /* Both directions of every edge, sorted; the merge folds a repeated zone
+     pair into a single weighted edge. */
   std::vector<std::pair<std::pair<int, int>, int>> arcs;
   for (int f = 0; f < fll; ++f) {
     if (fmask[f] == 0)
@@ -230,10 +227,8 @@ Zone_Hypergraph build_zone_hypergraph(
   for (int const z : h.v2z)
     h.vwgt.push_back(std::max(1, zwgt[static_cast<std::size_t>(z)]));
 
-  /* The nets are the rows of `m:p>zs` with the zones that are not real struck
-     out.  A point left with one zone -- every point of the mesh's own outer
-     surface, which on a small brick is most of them -- is a net no cut can
-     ever separate, so it is dropped rather than handed over. */
+  /* The rows of `m:p>zs` with the zones that are not real struck out; a
+     point left with one zone can never be cut, so it is dropped. */
   h.net_index.push_back(0);
   std::vector<int> pins;
   for (int p = 0; p < pll; ++p) {

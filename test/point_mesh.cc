@@ -27,8 +27,8 @@
 
   `move` copies any mesh with point <point> put at (x, y, z) and nothing else
   changed.  A coordinate may be `nan` or `inf`: the ume_mpi --compare test
-  moves one point of a partition to NaN, which is the cheapest way to make a
-  kernel compute a gradient that is not a number.
+  moves a point to NaN to make a kernel compute a gradient that is not a
+  number.
 */
 
 #include "Ume/SOA_Idx_Mesh.hh"

@@ -28,9 +28,8 @@ namespace Comm {
 namespace {
 
 //! Which `exchange` overload a rank posted
-/*! The ranks are all inside one call of one kernel, so they must agree.  The
-    tag is what turns a disagreement into a complaint instead of a
-    `Buffers<double>` read as a `Buffers<int>`. */
+/*! The ranks must agree; the tag turns a disagreement into a complaint instead
+    of a `Buffers<double>` read as a `Buffers<int>`. */
 enum Buffer_Tag { TAG_INT, TAG_DBL, TAG_VEC3 };
 
 char const *tag_name(int const tag) {
@@ -97,8 +96,7 @@ void Loopback::Group::State::hand_off() {
   int const from = active;
   active = -1;
   /* Round-robin from the rank that just yielded, so a rank that keeps
-     communicating cannot starve the others.  `from` is -1 before the first
-     hand-off, which starts the search at rank 0. */
+     communicating cannot starve the others. */
   for (int i = 1; i <= nranks; ++i) {
     int const r = (from + i) % nranks;
     if (live[static_cast<std::size_t>(r)] &&
@@ -292,9 +290,6 @@ void Loopback::Group::run(std::function<void(int)> const &body) {
         std::unique_lock lk(s.m);
         s.cv.wait(lk, [&s, r] { return s.active == r; });
       }
-      /* This rank holds the token from here until it hands it back below, so
-         nothing else is running and `body` may touch process-wide state --
-         Kokkos dispatch included -- as freely as a serial program would. */
       try {
         body(r);
       } catch (...) {
@@ -304,12 +299,9 @@ void Loopback::Group::run(std::function<void(int)> const &body) {
       std::lock_guard lk(s.m);
       s.live[static_cast<std::size_t>(r)] = 0;
       --s.nlive;
-      /* Every rank still running is waiting in an exchange this one was
-         supposed to join, and will wait forever.  Releasing them is the
-         difference between a reported failure and a hung test; the report
-         itself is made after the join, from `rounds`, because a rank that
-         returns early when the others are *not* all waiting leaves no trace
-         here and must be caught the same way. */
+      /* Release the ranks waiting in an exchange this one will never join, or
+         the test hangs.  The early return is reported after the join, from
+         `rounds`. */
       if (s.nlive > 0 && s.nposted == s.nlive)
         s.finish_round();
       s.hand_off();
@@ -319,18 +311,15 @@ void Loopback::Group::run(std::function<void(int)> const &body) {
   for (auto &t : threads)
     t.join();
 
-  /* A body that threw is the more informative failure, so it goes first --
-     a rank that aborts mid-exchange also produces a complaint about the round
-     it abandoned, and that complaint is a consequence rather than a cause. */
+  /* A body that threw goes first: the complaints about the round it abandoned
+     are consequences of it. */
   for (int r = 0; r < n; ++r)
     if (s.err[static_cast<std::size_t>(r)])
       std::rethrow_exception(s.err[static_cast<std::size_t>(r)]);
 
-  /* `exchange` is collective, so every rank must have posted the same number
-     of them.  A rank that stopped short is the cause of whatever the rounds
-     after it complained about, so it is reported first -- and it is reported
-     even when those rounds completed without complaint, because the ranks
-     that went on may simply not have listed it among their remotes. */
+  /* Count, not consequence: a rank that stopped short is reported even when
+     the rounds it missed completed cleanly, because the ranks that went on may
+     not have listed it among their remotes. */
   int const most = *std::max_element(s.rounds.begin(), s.rounds.end());
   std::vector<int> longest;
   for (int r = 0; r < n; ++r)

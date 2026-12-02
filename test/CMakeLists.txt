@@ -11,20 +11,13 @@ endif()
 #############################################################################
 # What this suite covers on this machine
 #############################################################################
-# Which options a tree is built with is a property of the machine, not of the
-# project: MPI, UME_SERIAL and OpenACC are each built where the hardware and
-# the site support them, so every combination is a configuration somebody
-# runs, each has to be green, and each has to say what it covered.  A test
-# that cannot run here is not registered -- an unguarded add_test does not
-# skip, it reports `Unable to find executable` and fails -- so every
-# optional-feature guard is paired with a message(STATUS) saying so.  Without
-# it a silent if() would take away the one thing a user comparing their
-# results against someone else's needs.
+# A test that cannot run on this machine is not registered -- an unguarded
+# add_test does not skip, it fails with `Unable to find executable` -- and
+# every optional-feature guard reports which way it went with a
+# message(STATUS), so each configuration says what it covered.
 #
-# The guards can only be written that way because this directory is added
-# from the top-level CMakeLists.txt after add_subdirectory(src).  A target
-# from src/ and a variable a pkgs/ module set are both visible here on a
-# fresh configure.
+# The guards can test src/ targets and pkgs/ variables on a fresh configure
+# because this directory is added after add_subdirectory(src).
 
 # UME standard tests
 
@@ -1034,10 +1027,8 @@ foreach(rank 00000 00001 00002)
     FIXTURES_REQUIRED parts)
 endforeach()
 
-# --check is the one thing neither the audit nor the round trip can do: it
-# needs every rank at once.  `linear` is used rather than `slab-x` because
-# contiguous ranges of zone index cut far more faces, so the cross-rank
-# pairing it exercises is much wider.
+# --check needs every rank at once.  `linear` cuts far more faces than
+# `slab-x`, so it exercises more cross-rank pairing.
 add_test(NAME partition_cross_rank_check
   COMMAND ume_partition --ranks 4 --method linear --check --no-write brick.ume
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
@@ -1066,15 +1057,11 @@ add_test(NAME partition_metrics_append
 set_tests_properties(partition_metrics_append PROPERTIES
   FIXTURES_REQUIRED "brick;metrics" FIXTURES_SETUP metrics_table)
 
-# `linear` is the method the rank order has most to do for -- it numbers its
-# parts by zone index, which is nobody's machine -- and this is the driver's
-# own path to the placement, which is the part a missing rebuild would break
-# rather than the arithmetic the Catch2 tests cover.  --check comes along
-# because a renamed zone map has to survive the cross-rank comparison exactly
-# as an unnamed one does; it is the only test that puts the two together.
-# Like the scale_mesh tests, these run through check_exit_status.cmake: a pass
-# expression would let a run that printed the placement and then failed its
-# --check pass, and WILL_FAIL a bad topology that crashed rather than refused.
+# The driver's own path to rank placement; `linear` numbers its parts by zone
+# index, so placement has the most to do.  --check confirms a renamed zone
+# map survives the cross-rank comparison.  Through check_exit_status.cmake: a
+# pass expression would pass a run that printed the placement and then failed
+# --check, and WILL_FAIL a bad topology that crashed rather than refused.
 add_test(NAME partition_topology
   COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:ume_partition>
@@ -1111,11 +1098,8 @@ set_tests_properties(partition_metrics_table PROPERTIES
 #############################################################################
 # Optional partitioning libraries
 #############################################################################
-# See the note at the top of this file: a test that cannot run here is not
-# registered, and the guard says so either way.  The Catch2 sweep picks the
-# library methods up from `Part::methods()` on its own; what this adds is the
-# driver's own path to one of them, which is the part that can be broken by a
-# missing link line rather than by a missing implementation.
+# The Catch2 sweep already runs the library methods; these add the driver's
+# path to them, which a missing link line could break.
 
 if(NOT METIS_NOT_FOUND)
   message(STATUS "Tests: METIS is available, so the metis-* methods are tested")
@@ -1131,10 +1115,7 @@ endif()
 if(NOT KAHYPAR_NOT_FOUND)
   message(STATUS
     "Tests: Mt-KaHyPar is available, so the kahypar* methods are tested")
-  # `kahypar-det` rather than `kahypar`, because this one writes its
-  # partition out and the audit fixtures below read it back: a preset that
-  # gives a different answer every run would make a failure here
-  # unreproducible, which is exactly what a driver-level test cannot afford.
+  # `kahypar-det` rather than `kahypar`, so that a failure here reproduces.
   add_test(NAME partition_kahypar
     COMMAND ume_partition --ranks 4 --method kahypar-det --check --metrics
             --no-write brick.ume
@@ -1145,15 +1126,14 @@ else()
     "Tests: no Mt-KaHyPar, so the kahypar* methods are not tested")
 endif()
 
-# The strongest end-to-end test available: an unrelated program reads all
-# three files back, audits each, and then checks them against each other.
+# An unrelated program reads all three files back, audits each, and checks
+# them against each other.
 add_test(NAME partition_audit_all
   COMMAND ume_serial --audit part.00000.ume part.00001.ume part.00002.ume
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
 set_tests_properties(partition_audit_all PROPERTIES FIXTURES_REQUIRED parts)
 
-# The flag is recognized wherever it sits among the file names.  Before this
-# was so, `ume_serial part.00000.ume --audit` opened "--audit" as a mesh.
+# The flag is recognized wherever it sits among the file names.
 # Through check_exit_status.cmake, since a pass expression alone would accept
 # an audit that printed its cross-rank heading and then failed.
 add_test(NAME partition_audit_flag_last
@@ -1170,24 +1150,20 @@ set_tests_properties(partition_audit_flag_last PROPERTIES
 #############################################################################
 # Reference meshes
 #############################################################################
-# Everything above audits meshes this project generated, so all of it agrees
-# with itself by construction.  These files do not: they come out of the
-# reference application and through txt2bin, and where they differ from
-# Brick_Mesh and Decompose it is the audit that is wrong.  Connectivity UME's
-# own operators never dereference -- `m:s>s5` is the standing example -- is
-# read by operators there, so a convention this project has no use for is
-# still a fact about the format.
+# These files come from the reference application through txt2bin, not from
+# this project, so where they differ from Brick_Mesh and Decompose it is the
+# audit that is wrong.  Connectivity UME's operators never read, such as
+# `m:s>s5`, is read by the reference application's, so it is still part of
+# the format.
 #
-# They are not in this tree: pipe_3d alone is eight ranks of a mesh with tens
-# of millions of sides.  Point UME_DATA_DIR at a checkout to register them:
+# They are not in this tree (pipe_3d alone is eight ranks of tens of millions
+# of sides).  Point UME_DATA_DIR at a checkout to register them:
 #
 #   cmake -DUME_DATA_DIR=/path/to/UME-data ...
 #
-# Every directory under it holding .ume files becomes one test, given every
-# file in that directory at once, so a multi-rank set gets the cross-rank
-# comparison as well as a per-rank audit.  The globs run at configure time,
-# which is the same bargain every guard in this file makes: a dataset added
-# afterwards needs a re-configure to be seen.
+# Each directory holding .ume files becomes one test given all of them, so a
+# multi-rank set also gets the cross-rank check.  The globs run at configure
+# time: a dataset added later needs a re-configure.
 
 set(UME_DATA_DIR "" CACHE PATH
   "Directory of reference .ume datasets to audit; empty to skip them")
@@ -1225,9 +1201,7 @@ if(UME_DATA_DIR)
 
     add_test(NAME reference_audit_${name}
       COMMAND ume_serial --audit ${ranks})
-    # These meshes are large enough that the audit is minutes rather than
-    # seconds, and slower than anything else registered here by two orders of
-    # magnitude; the default timeout is a poor fit in both directions.
+    # These audits take minutes, which the default timeout does not fit.
     set_tests_properties(reference_audit_${name} PROPERTIES TIMEOUT 1800)
 
     message(STATUS
@@ -1241,10 +1215,6 @@ endif()
 #############################################################################
 # Multi-rank tests
 #############################################################################
-# See the note at the top of this file: a test that cannot run here is not
-# registered, and the guard says so either way.  Gating on the target rather
-# than on USE_MPI is what the target existing actually requires, and it works
-# on a fresh configure only because this directory is added after src/.
 
 if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
   message(STATUS "Tests: MPI is available (${MPIEXEC_EXECUTABLE})")
@@ -1261,9 +1231,8 @@ if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
     set(_oversubscribe)
   endif()
 
-  # Everything above reads the partitions back with a serial program.  This
-  # is the first test to hand them to the code they were written for, so it
-  # is also the first thing to run a Transport that really communicates.
+  # The partitions run under ume_mpi, over a Transport that really
+  # communicates.
   add_test(NAME partition_mpi_run
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 3 ${_oversubscribe}
             ${MPIEXEC_PREFLAGS} $<TARGET_FILE:ume_mpi> ${MPIEXEC_POSTFLAGS}
@@ -1274,20 +1243,14 @@ if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
   #########################################################################
   # Does a partitioned run still compute the same physics?
   #########################################################################
-  # Everything above establishes that a partition is well formed.  A
-  # decomposition can be all of that and still be wrong: this runs the gradient
-  # on 3 ranks and compares it, zone for zone, against the answer the same
-  # binary gets on one.
+  # This runs the gradient on 3 ranks and compares it, zone for zone, with
+  # the same binary on one.  `test_loopback.cc` checks the same in every
+  # build; this adds a real MPI Transport, real per-rank files, and the .gid
+  # side-car that lines them up.
   #
-  # `test_loopback.cc` makes the same statement in every build, over every
-  # method, with a Comm::Loopback::Group in place of mpiexec.  What this adds is
-  # the parts the loopback cannot stand in for: a real MPI Transport, real
-  # per-rank files, and the .gid side-car that lines them up.
-  #
-  # A one-rank partition is bit-identical to its input, so the reference needs
-  # no second code path and no serial driver -- but it does need a --ranks 1
-  # split of its own, because the reference and the run under test have to be
-  # two decompositions of one mesh rather than one decomposition read twice.
+  # A one-rank partition is bit-identical to its input, so it serves as the
+  # reference; it gets a --ranks 1 split of its own so that the reference and
+  # the run are two decompositions of one mesh.
 
   add_test(NAME partition_split_reference
     COMMAND ume_partition --ranks 1 --method linear --global-ids
@@ -1304,9 +1267,7 @@ if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
   set_tests_properties(partition_mpi_reference PROPERTIES
     FIXTURES_REQUIRED refpart FIXTURES_SETUP zgradref)
 
-  # The tolerance is relative and is not zero: partitioning reorders the
-  # accumulation in gradzatz, so the two runs agree to roundoff rather than to
-  # the bit, and test_brick.cc's exact comparison would be the wrong test.
+  # Relative and not zero: partitioning reorders the accumulation in gradzatz.
   add_test(NAME partition_mpi_compare
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 3 ${_oversubscribe}
             ${MPIEXEC_PREFLAGS} $<TARGET_FILE:ume_mpi> ${MPIEXEC_POSTFLAGS}
@@ -1315,16 +1276,11 @@ if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
   set_tests_properties(partition_mpi_compare PROPERTIES
     FIXTURES_REQUIRED "parts;zgradref")
 
-  # A gradient that is not a number has to fail the comparison.  `err >
-  # allowed` is false when err is a NaN, so --compare once counted such a zone
-  # as compared, kept its worst error finite and exited 0.  One point of the
-  # one-rank reference partition is moved to NaN, which makes the gradient NaN
-  # in the zones around it, and the binary that wrote the reference from the
-  # intact partition has to refuse the damaged one.  partition_mpi_compare_ref
-  # is the control: the same run on the partition as it was written passes, so
-  # the moved point is the only thing the failure can be about.  Both run
-  # ume_mpi as a singleton, as the ume_mpi tests above do: one rank needs no
-  # launcher, and the exit status is then the driver's own.
+  # A NaN gradient has to fail the comparison (`err > allowed` is false for a
+  # NaN).  One point of the reference partition is moved to NaN;
+  # partition_mpi_compare_ref, the same run on the intact partition, is the
+  # control.  Both run ume_mpi as a singleton, so the exit status is the
+  # driver's own.
   add_test(NAME partition_nan_point_mesh
     COMMAND point_mesh move ref.00000.ume nan.00000.ume 0 nan,nan,nan
     WORKING_DIRECTORY ${PARTITION_WORKDIR})

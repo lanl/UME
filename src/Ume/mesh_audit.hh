@@ -14,16 +14,8 @@
 
   Mesh-independent consistency checks for a `SOA_Idx::Mesh`.
 
-  These hold for any mesh the library is willing to compute on, whatever
-  produced it, so the same routine can be pointed at a generated brick or at a
-  heritage DELFI dump.  Anything that depends on knowing the intended geometry
-  (analytic volumes, expected normals) belongs to the generator instead.
-
-  The audit covers the whole connectivity of the mesh: every stored map
-  (`m:e>p*`, `m:f>z*`, `m:c>p`, `m:c>z`, `m:s>*`, `m:a>*`), every map the
-  library derives from them (`m:c>s`, `m:z>c`, `m:z>p`, `m:z>pz`, `m:p>zs`,
-  `m:p>rc`), the mask conventions those maps are read with, the derived
-  geometry, and the parallel bookkeeping in each `Entity`.
+  Checks that depend on the intended geometry (analytic volumes, expected
+  normals) belong to the generator instead.
 
   Two caveats apply to a mesh that came out of a decomposition:
 

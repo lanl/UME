@@ -35,18 +35,11 @@ std::vector<Mesh_Ptr> read_meshes(int argc, char *argv[]);
 
 int main(int argc, char *argv[]) {
   /* The derived mesh variables are computed with Kokkos kernels, so Kokkos has
-     to be up before anything touches the Datastore.  It also has to be up
-     before the command line is read at all: Ume::initialize() takes argc by
-     reference and strips the --kokkos-* arguments, so until it has run,
-     argv[1] may be one of those rather than the caller's first argument --
-     and `ume_serial --kokkos-num-threads=4 --audit part.00000.ume` would
-     silently skip the audit and then try to open "--audit" as a mesh. */
+     to be up before anything touches the Datastore.  This also strips the
+     --kokkos-* arguments, so it must come before the command line is read. */
   Ume::initialize(argc, argv);
 
-  /* The flag may sit anywhere among the file names: `ume_serial a.ume --audit`
-     is as clear a request as `ume_serial --audit a.ume`, and treating the
-     flag as a file to open would only say "Unable to open file --audit".
-     Drop every occurrence so read_meshes() sees only file names. */
+  /* --audit may sit anywhere among the file names. */
   bool audit_only{false};
   {
     int kept = 1;
@@ -74,9 +67,6 @@ int main(int argc, char *argv[]) {
         Ume::attach_serial_transport(*m);
 
       if (audit_only) {
-        /* Every rank, not just the first: an audit of one partition is an
-           audit of one partition, and a decomposition can put its mistake in
-           any of them. */
         Audit_Options opts;
         opts.census = true;
         for (Mesh_Ptr const &m : ranks) {
@@ -91,9 +81,8 @@ int main(int argc, char *argv[]) {
             status = 1;
         }
 
-        /* What no per-rank audit can reach: whether the ranks agree with each
-           other about the entities they share.  It needs the whole set, so a
-           partial one is skipped rather than reported as a disagreement. */
+        /* The cross-rank check needs the whole set of ranks; a partial set is
+           skipped rather than reported as a disagreement. */
         int const numpe = ranks[0]->numpe;
         if (numpe > 1 && static_cast<int>(ranks.size()) == numpe) {
           std::vector<Mesh const *> all;
@@ -135,9 +124,6 @@ int main(int argc, char *argv[]) {
 std::vector<Mesh_Ptr> read_meshes(int const argc, char *argv[]) {
   std::vector<Mesh_Ptr> ranks;
   bool need_sort{false};
-  /* No argc check here: main() now counts the arguments after
-     Ume::initialize() has stripped the --kokkos-* ones, so what arrives is
-     what it saw. */
   for (int i = 1; i < argc; ++i) {
     std::cout << "Reading: " << argv[i] << '\n';
     std::ifstream is(argv[i]);

@@ -12,46 +12,20 @@
 /*!
   \file Ume/Comm_Loopback.hh
 
-  Every rank of a decomposition, communicating inside one process.
+  Every rank of a decomposition, communicating inside one process, so that a
+  decomposition can be checked without MPI.
 
-  ### Why this exists
-
-  The strongest thing that can be said about a decomposition is that it still
-  computes the same answer, and until now saying it needed `USE_MPI=ON`, an
-  `mpiexec`, and files on disk (see `partition_mpi_compare` in
-  `test/CMakeLists.txt`).  A `Loopback::Group` says it in-process, so the test
-  runs in every build.
-
-  ### Why threads, and why only one of them runs at a time
-
-  `Transport::exchange` is called synchronously from the middle of
-  `Entity::gather`, which is itself called from the middle of a kernel: a rank
-  cannot hand over its send buffer and come back for the answer later.  So each
-  rank needs its own stack, and that means a thread.
-
-  But only *one* of those threads may execute at a time.  Kokkos parallel
-  dispatch is not thread-safe -- the default execution space here is OpenMP,
-  whose backend instance carries shared scratch -- and `gradzatz` dispatches on
-  either side of the `gathscat` in the middle of it.  So `Group` is a
-  cooperative scheduler rather than a parallel one: exactly one rank holds the
-  token, and `exchange` is where it changes hands.  A rank posts its buffers,
-  passes the token to the next rank that has not yet reached this exchange, and
-  blocks; the rank that completes the set performs every copy and hands the
-  token back.  That is a correctness harness, not a performance model, and it
-  is all this is for.
-
-  Two consequences worth knowing:
+  `Transport::exchange` is called synchronously from the middle of a kernel, so
+  each rank needs its own stack, and so its own thread.  But Kokkos parallel
+  dispatch is not thread-safe, so only one thread runs at a time: `Group` is a
+  cooperative scheduler, and `exchange` is where the token changes hands.  It
+  is a correctness harness, not a performance model.
 
   - **`exchange` is collective**, exactly as it is under MPI: every rank must
-    make the same sequence of calls.  A rank that returns early, or that throws
-    while the others are waiting, is reported rather than allowed to hang the
-    run -- `run()` throws instead.  The early return is caught by count, not
-    by consequence: `run()` compares the number of exchanges each rank made,
-    so a rank that drops out is reported even if the rounds it missed were
-    completed by ranks that never expected anything from it.
-  - **Assertions belong on the main thread.**  Bodies run one at a time, but
-    they are still not the thread `run()` was called on; record per-rank
-    results and check them after `run()` returns.
+    make the same sequence of calls.
+  - **Assertions belong on the main thread.**  Bodies do not run on the thread
+    `run()` was called on; record per-rank results and check them after `run()`
+    returns.
 */
 
 #ifndef UME_COMM_LOOPBACK_HH
@@ -84,9 +58,6 @@ public:
   int stop() override { return 0; }
 
   //! Throw rather than `std::abort()`, so one rank cannot take down the suite
-  /*! The other ranks are waiting in an `exchange` this rank will now never
-      reach.  Unwinding out of the body is what tells `Group` to release them,
-      and `run()` rethrows this on the calling thread. */
   [[noreturn]] void abort(char const *const message) override;
 
 private:
@@ -117,9 +88,7 @@ public:
   Transport &operator[](int r);
 
   //! Run `body(r)` for every rank, and return once all of them have finished
-  /*! Bodies run one at a time and interleave only where they communicate.
-
-      Throws whatever a body threw -- the lowest-numbered rank's, if more than
+  /*! Throws whatever a body threw -- the lowest-numbered rank's, if more than
       one did -- after every thread has been joined.  Otherwise throws
       `std::runtime_error` if any rank returned having made fewer exchanges
       than the others, or if the ranks of an exchange disagreed about what
@@ -129,7 +98,7 @@ public:
 
 private:
   friend class Loopback;
-  //! The scheduler.  Defined in the .cc: nothing outside needs its shape.
+  //! The scheduler
   struct State;
 
   std::vector<std::unique_ptr<Loopback>> ranks_;

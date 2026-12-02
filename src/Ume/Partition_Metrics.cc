@@ -72,11 +72,8 @@ std::vector<Face_Cut> face_cuts(Mesh const &src, Decomposition const &d) {
 }
 
 //! The distinct points on the cut faces, summed
-/*! This is the `Edge_Weight::FACE_POINTS` edge cut, and the reason to report
-    it next to `duplicated` for points is that the two differ: a point on
-    several cut faces is charged once by the second and once per face by the
-    first, which is exactly the gap between what a graph partitioner minimizes
-    and what goes on the wire. */
+/*! The `Edge_Weight::FACE_POINTS` edge cut.  It differs from `duplicated`
+    for points: a point on several cut faces is counted once per face here. */
 long cut_face_points(Mesh const &src, std::vector<Face_Cut> const &cuts) {
   int const sll = src.sides.size();
   auto const &smask = src.sides.mask;
@@ -173,10 +170,8 @@ Metrics measure(Mesh const &src, Decomposition const &d) {
       all_nbr[static_cast<std::size_t>(to)].insert(from);
     };
 
-    /* This mirrors `fill_common` in `Decompose.cc` exactly, entity for
-       entity, and reads the same holders tables, which is what makes the
-       numbers below predictions of what `extract` will produce rather than an
-       independent estimate of it. */
+    /* Mirrors `fill_common` in `Decompose.cc` entity for entity, over the
+       same holders tables, so these are what `extract` will produce. */
     for (int g = 0; g < nglobal; ++g) {
       std::span<int const> const on =
           shared ? l.holders[g] : l.ghost_holders[g];

@@ -14,19 +14,10 @@
 
   The partitioning strategy interface.
 
-  A `Partitioner` answers exactly one question: which part does each real zone
-  belong to?  Everything downstream of that -- ownership of the points, edges
-  and faces on a cut, the ghost layer, the local renumbering, the neighbor
-  lists -- is a pure function of the resulting `Zone_Map` and lives in
-  `Ume/Decompose.hh`.  Keeping the contract this narrow is what makes the
-  methods interchangeable, and lets a zone map be dumped to a file and read
-  back so that the strategy and extraction layers can be tested apart.
-
-  Not every method is available in every build: the library-backed ones
-  disappear when the library was not found at configure time.  `all_methods()`
-  therefore describes every method the source knows about, whether or not this
-  build can run it, so that a misspelled method name and an unavailable one can
-  be reported differently.
+  A `Partitioner` only decides which part each real zone belongs to.
+  Everything downstream of that -- ownership on a cut, the ghost layer, the
+  local renumbering, the neighbor lists -- is a function of the resulting
+  `Zone_Map` and lives in `Ume/Decompose.hh`.
 */
 
 #ifndef UME_PARTITION_HH
@@ -100,25 +91,17 @@ public:
       zones that are not real, a part number for the rest.  Throws
       `std::invalid_argument` if `opt.nparts < 1`.
 
-      The two degenerate part counts are answered here, the same way for
-      every method, and never reach the method itself: with one part every
-      real zone goes to part 0, and when there are no more real zones than
-      parts the i'th real zone in ascending zone index goes to part i, so the
-      low parts hold one zone each and the rest stay empty.  That is the
-      answer `split_sorted` gives the same shortage, and it is settled once
-      here because the libraries decline both counts -- METIS and Mt-KaHyPar
-      take neither k = 1 nor k > n -- and a method that pre-empted them on
-      its own would be one more place for the answers to drift apart. */
+      The degenerate part counts never reach the method: with one part every
+      real zone goes to part 0, and with no more real zones than parts the
+      i'th real zone goes to part i and the high parts stay empty. */
   void assign(
       SOA_Idx::Mesh const &mesh, Options const &opt, Zone_Map &z2r) const;
 
 protected:
   //! Place the real zones `real` into the parts `[0, opt.nparts)`
-  /*! The method proper.  `assign()` calls it only once the degenerate counts
-      are out of the way, so a method may rely on `opt.nparts >= 2` and on
-      `real` -- the real zones, ascending -- holding more zones than that.
-      `z2r` arrives already sized and filled with -1, so a method writes only
-      the zones in `real`. */
+  /*! A method may rely on `opt.nparts >= 2` and on `real` -- the real zones,
+      ascending -- holding more zones than that.  `z2r` arrives sized and
+      filled with -1, so a method writes only the zones in `real`. */
   virtual void do_assign(SOA_Idx::Mesh const &mesh, Options const &opt,
       std::vector<int> const &real, Zone_Map &z2r) const = 0;
 };
@@ -168,24 +151,19 @@ std::array<double, 3> centroid_extent(
 //! Shape `nparts` into a grid of per-axis division counts
 /*! The product of the result is exactly `nparts`.  Each prime factor of
     `nparts`, largest first, is given to the axis that is currently the least
-    divided *relative to its extent*, so the boxes come out as cubical as the
-    factorization allows -- in physical rather than in index space, which is
-    what makes this work on a mesh with no lattice behind it and on one whose
-    cells are not cubes.
+    divided *relative to its extent*, so the boxes come out as cubical in
+    physical space as the factorization allows.
 
     Only the `naxes` longest axes are divided; the rest keep a single
-    division, which is the whole difference between `block` (3) and `pencil`
-    (2).  An axis of zero extent is never divided unless every axis has zero
-    extent.  Throws `std::invalid_argument` if `nparts < 1`. */
+    division.  An axis of zero extent is never divided unless every axis
+    has zero extent.  Throws `std::invalid_argument` if `nparts < 1`. */
 std::array<int, 3> dims_create(
     int nparts, std::array<double, 3> const &extent, int naxes = 3);
 
 //! The direction along which the centroids of the zones `v` vary most
 /*! The unit eigenvector of the largest eigenvalue of the weight-weighted
-    covariance of the centroids -- the axis a cloud of zones is longest along,
-    whether or not that is a coordinate axis, which is the whole difference
-    between `rib` and `rcb`.  `wgt` is indexed by zone index and may be empty,
-    which means unit weights.
+    covariance of the centroids.  `wgt` is indexed by zone index and may be
+    empty, which means unit weights.
 
     The sign is canonical: the largest-magnitude component is made positive, so
     the result does not depend on the order the rotations happened to be
@@ -212,10 +190,7 @@ std::uint64_t morton_index(
 //! The Hilbert index of a point on the `2^bits` lattice
 /*! Skilling's transpose algorithm.  Like Morton this is a bijection onto
     `[0, 8^bits)`, but unlike Morton consecutive indices are always *adjacent*
-    lattice points: the Z-order curve jumps the width of the current block
-    every time it crosses a power-of-two boundary, and a run of it cut into a
-    part therefore straddles the jump.  That difference is what this method
-    exists to measure. */
+    lattice points. */
 std::uint64_t hilbert_index(
     std::array<std::uint32_t, 3> const &q, int bits = CURVE_BITS);
 
@@ -225,12 +200,11 @@ std::uint64_t hilbert_index(
     may be empty, which means unit weights.  Group `i` is written to `z2r` as
     part `first_part + i`.
 
-    The split is made at cumulative-*weight* boundaries rather than at uniform
-    spatial or count boundaries, which is what gives exact load balance on a
-    mesh whose zones are not all the same cost.  When `v` holds at least `k`
-    zones every group gets at least one, even if the weights are wildly uneven.
-    Ties in `key` are broken by zone index, so the result does not depend on
-    the sort algorithm. */
+    The split is made at cumulative-*weight* boundaries.  When `v` holds at
+    least `k` zones every group gets at least one, even if the weights are
+    wildly uneven; with fewer, groups `[0, |v|)` get one each.  Ties in `key`
+    are broken by zone index, so the result does not depend on the sort
+    algorithm. */
 void split_sorted(std::span<int const> v, std::span<double const> key,
     std::span<int const> wgt, int first_part, int k, Zone_Map &z2r);
 

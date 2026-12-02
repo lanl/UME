@@ -169,9 +169,7 @@ void assign_owners(Pairs const &pairs, int nglobal, int nparts, Owner_Rule rule,
 }
 
 //! The real elements of each zone, from an element-to-zone map
-/*! The derived `m:z>c` would do for corners, but there is no `m:z>s` at all,
-    and a counting sort over the stored map is both cheaper than a derived
-    variable and says exactly what is meant here. */
+/*! There is no `m:z>s`, so this is a counting sort over the stored map. */
 class Zone_Elements {
 public:
   Zone_Elements(char const *what, DS_Types::INTV_T const &e2z,
@@ -205,10 +203,8 @@ bool has_ghosts(SOA_Idx::Mesh const &src) {
 }
 
 //! Give every zone that is not a ghost a rank
-/*! Real zones take theirs from `z2r`.  A boundary zone has one face, and the
-    real zone behind it is what its phantom sides pair with -- which works for
-    either `Brick::Boundary_Style`, since with phantom sides only there are no
-    boundary zones to place. */
+/*! Real zones take theirs from `z2r`; a boundary zone takes the rank of the
+    real zone its phantom sides pair with. */
 std::vector<int> zone_ranks(SOA_Idx::Mesh const &src, Zone_Map const &z2r) {
   int const zll = src.zones.size(), sll = src.sides.size();
   auto const &zmask = src.zones.mask;
@@ -316,14 +312,10 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
     fp.emplace_back(s2f[static_cast<std::size_t>(s)], r);
   }
 
-  /* A point, edge or face that no side names has no zone to follow, and
-     without one it would be enrolled nowhere: the entity would vanish from
-     every rank and every index above it would shift down, so even a one-rank
-     decomposition would stop reproducing its input.  The audit counts these
-     as non-fatal, so a mesh that carries them is one this has to carry
-     through.  Rank 0 is as good a home as any -- nothing references them, so
-     the choice costs no communication -- and at `nparts == 1` it is the only
-     rank, which is what keeps the identity. */
+  /* A point, edge or face that no side names would otherwise vanish from
+     every rank, and a one-rank decomposition would stop reproducing its
+     input.  Rank 0 holds them: nothing references them, so it costs no
+     communication. */
   auto keep_unreferenced = [](Pairs &p, auto const &mask, int const n) {
     std::vector<char> named(static_cast<std::size_t>(n), 0);
     for (auto const &[g, r] : p)
@@ -402,9 +394,7 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
 
      Both conditions are "is it already here", so nothing is imported that
      names a point, edge or face this rank does not hold -- which is what lets
-     there be no ghost points, edges or faces at all.  For a face-adjacent
-     ghost that reduces to the plan's "the ring on the cut face", since a cut
-     face is exactly a face of the ghost zone that this rank holds. */
+     there be no ghost points, edges or faces at all. */
   Zone_Elements const zone_sides{"side", s2z, smask, zll};
   Zone_Elements const zone_corners{"corner", c2z, cmask, zll};
   Pairs gs, gc;
@@ -434,13 +424,9 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
 namespace {
 
 //! Global index to this rank's local index, or -1
-/*! A table over every global index costs a pass over the whole mesh to fill
-    and nothing per lookup; a binary search over the rank's own sorted lists
-    costs nothing to fill and a logarithm per lookup.  `extract` runs once per
-    rank, so the table is only built when the rank holds enough of the mesh
-    for its lookups to pay for it.  That keeps a whole decomposition at
-    O(N log N) however many parts there are, and a one-part one as fast as
-    the table alone. */
+/*! A table over every global index when the rank's `n log n` lookups would
+    cost at least as much as filling it, else a binary search over the rank's
+    own sorted lists, so a whole decomposition stays O(N log N). */
 class Renumber {
 public:
   Renumber(Entity_Layout const &l, int pe) : l_{&l}, pe_{pe} {
@@ -496,8 +482,6 @@ void fill_common(SOA_Idx::Entity const &se, SOA_Idx::Entity &de,
     de.mask[static_cast<std::size_t>(i)] = se.mask[static_cast<std::size_t>(g)];
 
     if (shared_kind) {
-      /* A point, edge or face on a cut is a real entity on every rank that
-         holds it; one of them is the SOURCE and the rest are COPYs. */
       auto const on = l.holders[g];
       if (on.size() == 1)
         de.comm_type[static_cast<std::size_t>(i)] = SOA_Idx::Entity::INTERNAL;
@@ -676,19 +660,15 @@ void extract(SOA_Idx::Mesh const &src, Decomposition const &d, int pe,
   remap("m:s>c1", s, c, "m:s>c1");
   remap("m:s>c2", s, c, "m:s>c2");
 
-  /*! The side-to-side maps are the only ones that can leave this rank.  A
-      ghost side's `m:s>s5` is on a face of the ghost zone we did not import;
-      it becomes -1, the one spelling of "no partner" the mesh format has
-      (`m:f>z2` on a face with nothing behind it, `m:s>s5` on a phantom side).
-      Nothing dereferences s5, and every `Auditor::connectivity` check on it
-      gates on `usable()`, which a ghost side fails.
+  /* The side-to-side maps are the only ones that can leave this rank.  A
+     ghost side's `m:s>s5` is on a face of the ghost zone we did not import;
+     it becomes -1, the mesh format's "no partner".  Nothing dereferences s5,
+     and every `Auditor::connectivity` check on it gates on `usable()`, which
+     a ghost side fails.
 
-      With `Ghost_Depth::NONE` a cut side's `m:s>s2` has nothing to pair with
-      at all.  That one stays a self-reference, not -1: `calc_face_area` and
-      `VAR_point_norm` index through s2 without a bounds check, and NONE is a
-      diagnostic that still has to be computable.  The audit's `(face, edge)`
-      pairing check is what fails for it.  A phantom side's s5 source value is
-      already -1 and `s[-1]` is never read. */
+     With `Ghost_Depth::NONE` a cut side's `m:s>s2` has nothing to pair with.
+     It stays a self-reference, not -1, because `calc_face_area` and
+     `VAR_point_norm` index through s2 without a bounds check. */
   for (char const *name : {"m:s>s2", "m:s>s3", "m:s>s4", "m:s>s5"}) {
     bool const is_s5 = std::string_view{name} == "m:s>s5";
     auto const &in = src.ds->caccess_intv(name);

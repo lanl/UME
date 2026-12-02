@@ -105,18 +105,10 @@ bool library_backed(std::string const &name) {
     boundaries, so a part is within one zone's weight of the mean and that is
     the bound: a cut can only fall between two zones.
 
-    A library balances to a *ratio* instead -- `Options::imbalance` -- and
-    reaches it approximately, being a heuristic.  It also cannot do better
-    than the granularity of the mesh, and on a partition this small a single
-    zone is several percent of the mean, so the ratio alone would be a bound
-    no method could meet.  The looser of the two is therefore what METIS is
-    held to, with the granularity term counted once per bisection level:
-    `metis-rb` halves the graph ceil(log2 k) times and each halving can spend
-    a zone's weight, where the k-way methods refine a whole partition at once.
-
-    Measured on this mesh, the k-way methods stay inside the *strict* bound
-    everywhere and `metis-rb` does not: 11 zones against a mean of 9.75 at
-    four parts, and 6 against 4.875 at eight. */
+    A library balances approximately to the ratio `Options::imbalance`, and
+    no better than one zone's weight, which here is several percent of the
+    mean; it is held to the looser of the two.  `metis-rb` halves the graph
+    ceil(log2 k) times and each halving can spend a zone's weight. */
 std::pair<double, double> balance_bounds(std::string const &name, int nparts,
     double mean, int heaviest, Part::Options const &opt) {
   if (!library_backed(name))
@@ -210,12 +202,9 @@ TEST_CASE("partition: every method covers the real zones exactly",
 
 TEST_CASE(
     "partition: the degenerate part counts have one answer", "[partition]") {
-  /* One part, and no more zones than parts: both are things a user types,
-     METIS and Mt-KaHyPar decline both, and `Partitioner::assign()` answers
-     them before any method is consulted.  So the answer is the same for every
-     method -- the library-backed ones included, whichever of them this build
-     has -- and it is the one the doc comment on `assign()` promises: all to
-     part 0, or the i'th real zone to part i. */
+  /* `Partitioner::assign()` answers one part, and no more zones than parts,
+     before any method runs, so every method gives what its doc comment
+     promises: all to part 0, or the i'th real zone to part i. */
   Brick::Spec spec;
   spec.nx = 3;
   spec.ny = 1;
@@ -382,10 +371,8 @@ TEST_CASE("partition: a pencil spans the shortest axis", "[partition]") {
 
 TEST_CASE("partition: boxes cost less to communicate than slabs",
     "[partition]") {
-  /* This is the reason `block` exists.  Four slabs of a 4x4x4 brick cut three
-     whole 4x4 planes; four boxes cut one plane and then half of another, so
-     the surface they share is smaller -- and it is the surface, not the
-     method, that ends up on the wire. */
+  /* Four slabs of a 4x4x4 brick cut three whole 4x4 planes; four boxes cut
+     one plane and half of another, so they share less surface. */
   constexpr int NPARTS = 4;
   Brick::Spec spec;
   spec.nx = 4;
@@ -419,9 +406,7 @@ TEST_CASE("partition: boxes cost less to communicate than slabs",
 TEST_CASE("partition: the principal axis follows the cloud", "[partition]") {
   using Catch::Approx;
 
-  /* `principal_axis` takes centroids and an index list, so it can be handed a
-     cloud directly -- which is a far sharper test of the eigen solver than any
-     mesh, whose principal axis is only ever approximately known. */
+  /* A point cloud, unlike a mesh, has an exactly known principal axis. */
   auto axis_of = [](std::vector<Vec3> const &cloud) {
     std::vector<int> v(cloud.size());
     std::iota(v.begin(), v.end(), 0);
@@ -472,11 +457,10 @@ TEST_CASE("partition: the principal axis follows the cloud", "[partition]") {
 
 TEST_CASE("partition: an inertial cut follows a mesh the axes do not",
     "[partition]") {
-  /* This is the reason `rib` exists next to `rcb`.  A long thin brick turned
-     45 degrees about z has the same extent along x as along y, so every
-     coordinate axis `rcb` can pick cuts the mesh diagonally; the principal
-     axis of the centroids is the direction the mesh is actually long in, and
-     the cut normal to it is the small cross-section. */
+  /* A long thin brick turned 45 degrees about z has the same extent along x
+     as along y, so every coordinate axis `rcb` can pick cuts the mesh
+     diagonally; the cut normal to the principal axis is the small
+     cross-section. */
   constexpr int NPARTS = 2;
   Brick::Spec spec;
   spec.nx = 12;
@@ -524,18 +508,11 @@ TEST_CASE("partition: an inertial cut follows a mesh the axes do not",
 
 TEST_CASE("partition: the two bisections agree on an axis-aligned mesh",
     "[partition]") {
-  /* The principal axis of a *box* of zones is exactly its longest coordinate
-     axis, ties included, so `rib` has to reproduce `rcb` here bit for bit
-     rather than nearly.  That is a statement about the eigen solver: an
-     already-diagonal covariance has to come back as a clean coordinate
-     direction, not one rounding error away from one, or the projections it
-     sorts by would differ in the last bit and the tie-breaking would wander.
-
-     A cube split by powers of two is the case where every piece stays a box.
-     A cut that falls *inside* a column of zones -- which is what a part count
-     that does not divide the mesh gives -- leaves a piece with a step in it,
-     and the principal axis of a stepped piece is legitimately not a coordinate
-     axis.  That is `rib` doing its job, not a disagreement. */
+  /* The principal axis of a box of zones is exactly its longest coordinate
+     axis, so `rib` must reproduce `rcb` bit for bit: a diagonal covariance
+     has to give a clean coordinate direction, or the tie-breaking wanders.
+     Only power-of-two counts keep every piece a box; a cut inside a column
+     leaves a stepped piece whose principal axis is legitimately oblique. */
   Brick::Spec spec;
   spec.nx = 4;
   spec.ny = 4;
@@ -556,16 +533,10 @@ TEST_CASE("partition: the two bisections agree on an axis-aligned mesh",
 
 TEST_CASE("partition: the two curves differ in exactly one property",
     "[partition]") {
-  /* Both curves have to be bijections onto `[0, 8^bits)` -- a curve that
-     misses a lattice cell or visits one twice would order the zones by
-     something that is not a curve at all -- and the whole difference between
-     them is what happens between consecutive indices.  The Hilbert curve
-     always steps to a neighbouring cell; the Z-order curve jumps the width of
-     the block it is leaving every time it crosses a power-of-two boundary,
-     which is what makes a run of it a worse-shaped part.
-
-     `bits` is a parameter precisely so that this is checkable: at the
-     production 21 bits the lattice has 2^63 cells in it. */
+  /* Both curves are bijections onto `[0, 8^bits)`.  Hilbert always steps to a
+     neighbouring cell; Z-order jumps the width of the block it leaves at each
+     power-of-two boundary.  At the production 21 bits the lattice has 2^63
+     cells, hence the small `bits` here. */
   for (int bits : {1, 2, 3}) {
     INFO("bits=" << bits);
     int const n = 1 << bits;
@@ -610,13 +581,9 @@ TEST_CASE("partition: the two curves differ in exactly one property",
 }
 
 TEST_CASE("partition: a curve cuts a cube into octants", "[partition]") {
-  /* Eight parts of a cube is the case where a curve method has nothing to do
-     but be right: the first eight blocks of either curve are the eight
-     octants, so both have to produce exactly the parts `block` does -- not
-     merely the same communication cost, the same zones.  That pins the
-     quantization, the ordering and the run-splitting together, and neither the
-     order the curve visits the octants in nor the part numbering matters, so
-     the parts are compared as a set. */
+  /* The first eight blocks of either curve are the octants, so both must
+     produce exactly `block`'s zones.  Part numbering does not matter, so the
+     parts are compared as a set. */
   Brick::Spec spec;
   spec.nx = 4;
   spec.ny = 4;
@@ -644,17 +611,10 @@ TEST_CASE("partition: a curve cuts a cube into octants", "[partition]") {
 
 TEST_CASE("partition: the Hilbert curve's runs beat the Z-order curve's",
     "[partition]") {
-  /* This is the reason `hilbert` exists next to `morton`.  Where the part
-     count divides the curve into whole blocks the two agree exactly -- the
-     octant test above is that case -- so the comparison has to be made at the
-     counts where a run gets cut inside a block, and it is Morton's jump across
-     that cut that costs.
-
-     The claim is about the method over a range of part counts, not about any
-     one of them: a count whose cuts happen to fall near a block boundary can
-     land either way, and n=6 here does favour Morton.  That is the phenomenon
-     rather than noise, so the test sums the sweep instead of pretending each
-     count is a separate result. */
+  /* Where the part count divides the curve into whole blocks the two agree
+     (the octant test), so compare at counts that cut inside a block.  A
+     single count can go either way (n=6 favours Morton), so the sweep is
+     summed. */
   Brick::Spec spec;
   spec.nx = 8;
   spec.ny = 8;
@@ -678,12 +638,8 @@ TEST_CASE("partition: the Hilbert curve's runs beat the Z-order curve's",
     morton += m.kinds[Part::POINT].duplicated;
     hilbert += h.kinds[Part::POINT].duplicated;
 
-    /* Whichever of the two wins, a curve follows the mesh in all three
-       dimensions where a slab only follows one -- but only once there are
-       enough parts for that to be worth anything.  Three parts of a cube is
-       two cuts, and the two smallest cuts available are the two planes a slab
-       stack makes; a curve cannot beat that and does not.  By four the slab's
-       parts are plates and the gap opens and keeps widening. */
+    /* Either curve beats slabs only from four parts on: three parts of a cube
+       are best cut by the two planes a slab stack makes. */
     if (nparts >= 4) {
       Part::Metrics const s = measure("slab-x", nparts);
       INFO("nparts=" << nparts);
@@ -696,11 +652,9 @@ TEST_CASE("partition: the Hilbert curve's runs beat the Z-order curve's",
 }
 
 TEST_CASE("partition: round robin deals one zone at a time", "[partition]") {
-  /* The deal runs over the *real* zones, not over the raw zone index.  On a
-     `gen_brick` mesh every boundary zone is appended after every real one, so
-     a raw `z % nparts` would agree with this here and disagree on a mesh whose
-     boundary zones are interleaved; the mixed brick's Kuhn subdivision is
-     enough to make the two orders different arithmetic. */
+  /* The deal runs over the real zones, not the raw zone index.  A brick
+     appends its boundary zones after the real ones, so this test alone
+     cannot tell the two apart. */
   Mesh mesh;
   brick(mixed_spec(), mesh);
   std::vector<int> const v = Part::real_zones(mesh);
@@ -716,9 +670,7 @@ TEST_CASE("partition: round robin deals one zone at a time", "[partition]") {
       REQUIRE(z2r[static_cast<std::size_t>(v[i])] ==
           static_cast<int>(i % static_cast<std::size_t>(nparts)));
 
-    /* Dealing balances the *count* exactly, which is not the same thing as
-       balancing the weight -- the reason every other built-in method goes
-       through `split_sorted` instead. */
+    /* Dealing balances the count exactly, not the weight. */
     std::vector<long> n(static_cast<std::size_t>(nparts), 0);
     for (int const z : v)
       n[static_cast<std::size_t>(z2r[static_cast<std::size_t>(z)])] += 1;
@@ -728,14 +680,8 @@ TEST_CASE("partition: round robin deals one zone at a time", "[partition]") {
 
 TEST_CASE("partition: a scattered partition pays for its scattering",
     "[partition]") {
-  /* Why these two methods are worth having: they are the control the good
-     methods are measured against, and the decomposition machinery's hardest
-     case.  Almost every face is a cut face, so every layout rule that a
-     compact method exercises once gets exercised everywhere.
-
-     The brick is 5 wide against 8 parts so that neither method's period can
-     line up with the mesh's rows -- see the aliasing test below, which is what
-     happens when it does. */
+  /* The brick is 5 wide against 8 parts so that neither method's period can
+     line up with the mesh's rows (see the aliasing test below). */
   constexpr int NPARTS = 8;
   Brick::Spec spec;
   spec.nx = 5;
@@ -777,28 +723,18 @@ TEST_CASE("partition: a scattered partition pays for its scattering",
   CHECK(rr.cut_faces == interior);
   CHECK(rnd.cut_faces * 4 > interior * 3);
 
-  /* `random` reaches the other half of the worst case as well: every rank
-     talks to every other, so the latency cost is the complete graph and no
-     rank ordering can help it.  `roundrobin` gets close but is not guaranteed
-     to -- its deal is periodic, and a period is something a mesh can be
-     commensurate with. */
+  /* `random` makes every rank talk to every other; `roundrobin`'s periodic
+     deal does not guarantee that. */
   CHECK(rnd.mean_neighbors == static_cast<double>(NPARTS - 1));
   CHECK(rr.mean_neighbors > box.mean_neighbors);
 }
 
 TEST_CASE("partition: round robin aliases against the mesh it deals over",
     "[partition]") {
-  /* `roundrobin` is described as the deliberate worst case, and over a sweep
-     of part counts it is.  It is not one pointwise, and the exception is
-     structural rather than lucky: the deal has period `nparts`, a brick's
-     zones come out in rows of `nx`, and when `nparts` divides that row every
-     zone of a given part lands at the same x.  The deal is then a slab stack
-     -- not approximately, but the identical zone map -- and it beats `block`
-     on neighbor count.
-
-     Worth pinning because it is the shape of every result this method is used
-     to produce: a worst case that is only a worst case on average is one that
-     has to be swept, not sampled. */
+  /* `roundrobin` is the worst case only over a sweep of part counts.  When
+     `nparts` divides the row length `nx`, every zone of a part lands at the
+     same x: the deal is exactly a slab stack, and it beats `block` on
+     neighbor count. */
   constexpr int NPARTS = 4;
   Brick::Spec spec;
   spec.nx = NPARTS;
@@ -831,10 +767,8 @@ TEST_CASE("partition: round robin aliases against the mesh it deals over",
 }
 
 TEST_CASE("partition: the seed alone decides the shuffle", "[partition]") {
-  /* What `--seed` is worth depends entirely on this.  The shuffle is
-     hand-rolled rather than `std::shuffle` precisely so that it holds across
-     standard libraries too, which no test here can check -- but a seed that
-     did not even reproduce within one build would not be worth the option. */
+  /* The shuffle is hand-rolled rather than `std::shuffle` so that a seed also
+     reproduces across standard libraries, which no test here can check. */
   Mesh mesh;
   brick(mixed_spec(), mesh);
 
@@ -871,10 +805,8 @@ TEST_CASE("partition: the seed alone decides the shuffle", "[partition]") {
 
 TEST_CASE("partition: the dual graph is the mesh's own adjacency",
     "[partition]") {
-  /* Everything `bfs` knows about the mesh comes through here, and every
-     library method in phase 4 will be handed these four arrays directly, so
-     the shape is checked rather than assumed: a symmetric CSR over the real
-     zones only, with ascending rows and no self loops. */
+  /* `bfs` and the library methods consume these arrays directly: a symmetric
+     CSR over the real zones only, with ascending rows and no self loops. */
   for (Brick::Spec const &spec : {[] {
          Brick::Spec s;
          s.nx = 4;
@@ -945,10 +877,8 @@ TEST_CASE("partition: the dual graph is the mesh's own adjacency",
     }
 
     /* The edges are the faces with a real zone on each side, which
-       `Partition_Metrics` counts by walking the faces rather than by building
-       a graph.  The two agreeing pins the graph against code that shares
-       nothing with it -- and says that no pair of zones in any of these
-       meshes shares two faces, which is what would make the two differ. */
+       `Partition_Metrics` counts independently.  Equality also assumes no
+       two zones here share two faces. */
     Part::Metrics const m = Part::measure(mesh,
         Part::build_decomposition(mesh,
             Part::Zone_Map(static_cast<std::size_t>(mesh.zones.size()), 0),
@@ -959,9 +889,7 @@ TEST_CASE("partition: the dual graph is the mesh's own adjacency",
 
 TEST_CASE("partition: the dual graph weighs the edges it was asked to",
     "[partition]") {
-  /* `--edge-weight` had nothing behind it until the dual graph landed.  The
-     cells are deliberately not cubes, so the three choices give three
-     different graphs rather than three spellings of the same one. */
+  /* The cells are not cubes, so the three choices give different graphs. */
   Brick::Spec spec;
   spec.nx = spec.ny = spec.nz = 3;
   spec.dx = 1.0;
@@ -1016,11 +944,8 @@ TEST_CASE("partition: the dual graph weighs the edges it was asked to",
 
 TEST_CASE("partition: the hypergraph is the points over the real zones",
     "[partition]") {
-  /* The dual graph is checked above against `Metrics::interior_faces`, which
-     walks the mesh a different way; there is no such second opinion for the
-     nets, so this checks them against `m:p>zs` itself and against the
-     structure the C API requires -- row starts monotone from 0, pins in
-     range, ascending and distinct within a net. */
+  /* Checked against `m:p>zs` and the structure the C API requires: row
+     starts monotone from 0, pins in range, ascending and distinct. */
   Mesh mesh;
   brick(mixed_spec(), mesh);
   auto const &zmask = mesh.zones.mask;
@@ -1077,12 +1002,8 @@ TEST_CASE("partition: the hypergraph is the points over the real zones",
 
 TEST_CASE("partition: growing a part never looks at a coordinate",
     "[partition]") {
-  /* This is what `bfs` is for.  Every other zero-dependency method sorts the
-     zones by something derived from `pcoord`, so a mesh whose shape misleads
-     -- one that doubles back on itself, or whose cells vary wildly in size --
-     misleads them; `bfs` sees only which zones share a face.  A brick has no
-     such shape to be misled by, so the property is shown directly instead:
-     move the points anywhere at all and the answer does not change. */
+  /* `bfs` sees only which zones share a face, so moving the points anywhere
+     must not change its answer. */
   constexpr int NPARTS = 8;
   Brick::Spec spec;
   spec.nx = 8;
@@ -1120,13 +1041,8 @@ TEST_CASE("partition: growing a part never looks at a coordinate",
 }
 
 TEST_CASE("partition: a grown part comes out in one piece", "[partition]") {
-  /* Nothing downstream requires a part to be connected, but a part in two
-     pieces has two surfaces to pay for, so this is the property the growth
-     rule is buying.  It is not a theorem: each bisection carves a region out
-     of the piece it is given, and the *remainder* of that piece can fall in
-     two, after which the next region down that branch has to restart.  Both
-     the property and its limit are pinned, because a method that quietly
-     stopped being contiguous would still pass every other test here. */
+  /* Not a theorem: a bisection's remainder can fall in two, so both the
+     property and its limit are pinned. */
   Brick::Spec spec;
   spec.nx = 8;
   spec.ny = 6;
@@ -1139,15 +1055,9 @@ TEST_CASE("partition: a grown part comes out in one piece", "[partition]") {
   for (int nparts = 2; nparts <= 32; ++nparts) {
     INFO("nparts=" << nparts);
     opt.nparts = nparts;
-    /* Refinement has no notion of connectedness at all: it swaps whichever
-       pair of zones buys the most boundary, and nothing stops one of them from
-       being the neck of a part.  Measured, none ever is -- `bfs-kl` meets the
-       same bound as `bfs` at every count here -- and the reason is that the
-       gain rule is already most of a connectedness rule: a zone whose removal
-       would split a part is one with few edges left inside it, which is to say
-       one that costs little to give up and that the sweep therefore does not
-       reach for.  Little, though, is not nothing, so the two methods share the
-       bound rather than the argument. */
+    /* Refinement ignores connectedness, but a zone whose removal would split
+       a part has few edges inside it and is rarely worth swapping; `bfs-kl`
+       is held to the same bound as `bfs`. */
     for (char const *method : {"bfs", "bfs-kl"}) {
       INFO(method);
       Part::Zone_Map z2r;
@@ -1159,14 +1069,9 @@ TEST_CASE("partition: a grown part comes out in one piece", "[partition]") {
 
 TEST_CASE("partition: a grown cut competes with a geometric one",
     "[partition]") {
-  /* A brick is the mesh the geometric methods were written for, so matching
-     `block` here is the most that can be asked of a method that never looks
-     at a coordinate -- and `bfs` does match it, exactly, at 2, 3 and 8 parts.
-     Where it falls behind it is by under a third, not by a factor: the greedy
-     grows a shell before it grows a slab, so a cut can settle on the wrong
-     one of a piece's two natural planes.  That gap is exactly what a
-     refinement pass over the grown boundary is for, and it is the reason this
-     bound is stated as a ratio rather than as the numbers of the day. */
+  /* On a brick, matching `block` is the most a coordinate-blind method can
+     do.  The greedy grows a shell before a slab, so a cut can settle on the
+     wrong one of a piece's two natural planes; hence a ratio bound. */
   Brick::Spec spec;
   spec.nx = 8;
   spec.ny = 6;
@@ -1213,23 +1118,11 @@ TEST_CASE("partition: a grown cut competes with a geometric one",
 
 TEST_CASE("partition: refinement pays for the growth's mistakes",
     "[partition]") {
-  /* `bfs` cannot go back.  A region stops the moment it is heavy enough, and
-     whatever boundary its frontier happened to have at that step is the cut.
-     `bfs-kl` walks that boundary afterwards, swapping a zone of each half at a
-     time and keeping the best position it reaches; this is what that is worth.
-
-     **Summed over part counts, not pointwise, and that is a finding rather
-     than a presentational choice.**  Refining a cut hands the recursion a
-     different pair of halves, so a better cut at one level can leave a
-     worse-shaped piece below it.  Over 2..32 parts of the two meshes here,
-     fifteen percent of the individual figures go the wrong way -- the hex
-     brick at six parts is the worst, 120 cut faces against `bfs`'s 112.  What
-     holds is the total. */
+  /* Summed over part counts, not pointwise: refining a cut hands the
+     recursion different halves, so a single count can get worse. */
   //! The two costs the refinement is aimed at, and the one it minimizes
-  /*! Kernighan--Lin works on the dual graph, so `cut_faces` is the objective
-      it can be held to directly and `duplicated` is the traffic that objective
-      stands in for.  Both are reported, because a method that improved the one
-      it optimizes and not the one that matters would be no use. */
+  /*! Kernighan--Lin minimizes `cut_faces`; `duplicated` is the traffic that
+      stands in for, so both are checked. */
   struct Field {
     char const *name;
     long (*of)(Part::Metrics const &);
@@ -1259,11 +1152,8 @@ TEST_CASE("partition: refinement pays for the growth's mistakes",
   spec.nz = 4;
 
   SECTION("on a brick the grid already suits") {
-    /* Every zone weighs the same and the mesh is a box, so the growth had
-       little to get wrong and there is correspondingly little to win back:
-       446 cut faces against 440, and 700 duplicated points against 694.  The
-       test is here so that a refinement that started *costing* something on
-       the easy mesh would be caught. */
+    /* Little to win back here; this catches a refinement that starts costing
+       something on the easy mesh. */
     Mesh mesh;
     brick(spec, mesh);
     for (Field const &f : FIELDS) {
@@ -1273,22 +1163,8 @@ TEST_CASE("partition: refinement pays for the growth's mistakes",
   }
 
   SECTION("on a brick whose weights and shape disagree") {
-    /* Half the cells subdivided into tets: the zones now differ eightfold in
-       weight, the greedy has more to get wrong, and the refinement wins back
-       correspondingly more than it does on the plain brick -- 611 cut faces
-       against 629 and 777 duplicated points against 790, which is 2.9% and
-       1.6% where the plain brick gave 1.3% and 0.9%.
-
-       It does not win back enough to catch the grid.  `block` scores 548 and
-       697 on this mesh, so `bfs` is 15% and 13% worse than a method that
-       reads the coordinates, and the refinement closes that to 11% on both
-       counts without crossing it.
-
-       Which tet layout `--tet-fraction 0.4` produces is a draw from
-       `Spec::seed`, and these margins are the outcome of a heuristic on one
-       such draw: an earlier layout gave the refinement a tenth of the traffic
-       back and put it just ahead of `block`.  So only the direction is
-       asserted here, and only where it holds with room to spare. */
+    /* The tet layout is a draw from `Spec::seed` and the margins are one
+       heuristic's outcome on it, so only the direction is asserted. */
     spec.tet_fraction = 0.4;
     Mesh mesh;
     brick(spec, mesh);
@@ -1296,10 +1172,8 @@ TEST_CASE("partition: refinement pays for the growth's mistakes",
       INFO(f.name);
       CHECK(sum(mesh, "bfs-kl", f) < sum(mesh, "bfs", f));
     }
-    /* That the grid beats the growth here is what makes this the mesh worth
-       refining on.  Whether refinement ever overtakes it is left unasserted:
-       it did on one layout and does not on this one, so a test either way
-       would be pinning down the draw rather than the method. */
+    /* Whether refinement overtakes the grid depends on the tet draw, so it is
+       not asserted. */
     Field const &dup = FIELDS[1];
     CHECK(sum(mesh, "bfs", dup) > sum(mesh, "block", dup));
   }
@@ -1339,20 +1213,11 @@ Brick::Spec big_spec(double tets = 0.0) {
 
 TEST_CASE("metis: a box mesh comes back cut the way the grid cuts it",
     "[partition]") {
-  /* The point of this one is the marshalling rather than the partitioning.
-     `Zone_Graph` is handed over as four separate arrays through a width of
-     `idx_t` that is a property of how METIS was built, and getting any of it
-     wrong -- a row start off by one, the vertex and edge weights swapped, an
-     `int` array passed to a 64-bit `idx_t` build -- gives METIS a different
-     graph rather than an error.  A different graph does not land on the
-     optimum, and on a brick split by powers of two the optimum is known: it
-     is the grid, which is what `block` produces.
-
-     Measured: 24, 56, 104 and 152 cut faces at 2, 4 and 8 and 16 parts, for
-     both of the methods that minimize the cut.  `metis-kway-vol` is left out
-     because it is not one of them -- it lands on 32 and 62 at two and four
-     parts, and only rejoins the grid at eight, which is the same measurement
-     the objective test below makes rather than a defect. */
+  /* This tests the marshalling: a wrong row start, swapped weights or an
+     `int` array passed to a 64-bit `idx_t` build gives METIS a different
+     graph rather than an error, and misses the known optimum, the grid
+     `block` produces.  `metis-kway-vol` does not minimize the cut, so it is
+     left out. */
   if (!have_metis())
     SKIP("this build was configured without METIS");
 
@@ -1371,10 +1236,8 @@ TEST_CASE("metis: a box mesh comes back cut the way the grid cuts it",
     }
   }
 
-  /* Three parts of an 8x6x4 brick is the count the grid cannot shape well --
-     `dims_create` has to give the whole factor to one axis -- and it is where
-     a graph partitioner is free to do better.  It does: 52 cut faces against
-     `block`'s 62 and the best geometric answer's 54. */
+  /* At three parts `dims_create` must give the whole factor to one axis, so
+     a graph partitioner can beat the grid. */
   Part::Metrics const three = cost(mesh, "metis-kway-cut", 3);
   CHECK(three.cut_faces < cost(mesh, "block", 3).cut_faces);
   CHECK(three.cut_faces < cost(mesh, "rib", 3).cut_faces);
@@ -1382,18 +1245,9 @@ TEST_CASE("metis: a box mesh comes back cut the way the grid cuts it",
 
 TEST_CASE("metis: a mesh whose weights and shape disagree is where it wins",
     "[partition]") {
-  /* On a brick of equal cells the geometric methods are already optimal, so
-     the library cannot earn its dependency there.  Mix tets into it and the
-     zones stop weighing the same: a cut that is in the right place
-     geometrically is now in the wrong place by weight, and balancing the
-     weight is what pulls the boundary off the plane.
-
-     Summed over 2, 3, 4, 8 and 16 parts, `metis-kway-cut` cuts 567 faces
-     against the best dependency-free method's 601 (`block`), which is the
-     comparison made here.  Pointwise it is *not* uniformly better -- it loses
-     at 2 parts (41 against `morton`'s 32) and at 4 (88 against `hilbert`'s
-     80) and wins the other three -- so a sweep is what shows the difference
-     and a single part count would not. */
+  /* With tets the zones stop weighing the same, and balancing the weight
+     pulls the cut off the geometric plane.  METIS does not win at every part
+     count, so the sweep is summed. */
   if (!have_metis())
     SKIP("this build was configured without METIS");
 
@@ -1419,19 +1273,8 @@ TEST_CASE("metis: a mesh whose weights and shape disagree is where it wins",
 
 TEST_CASE("metis: the objective it is asked for is the one it minimizes",
     "[partition]") {
-  /* `METIS_OPTION_OBJTYPE` is the whole reason `metis-kway-cut` and
-     `metis-kway-vol` are two methods rather than one, and an option that
-     never reached METIS would leave them producing identical answers.  They
-     do not: asking for the edge cut cuts 24 faces of an 8x6x4 brick in two
-     where asking for the volume surrogate cuts 32.
-
-     Which of the two better predicts what actually goes on the wire is the
-     experiment, not the assertion, and the answer so far is neither
-     flattering nor uniform -- summed over the same part counts as above, the
-     cut objective wins `point_lambda1` as well, 621 against 650 on this mesh.
-     The volume surrogate is a vertex-based estimate of communication, and the
-     gap between it and Sum(lambda-1) is exactly the gap Mt-KaHyPar's
-     connectivity objective is meant to close. */
+  /* An `METIS_OPTION_OBJTYPE` that never reached METIS would make
+     `metis-kway-cut` and `metis-kway-vol` give identical answers. */
   if (!have_metis())
     SKIP("this build was configured without METIS");
 
@@ -1536,9 +1379,6 @@ std::vector<Case> const &cases() {
                s.boundary = Brick::Boundary_Style::PHANTOM_SIDES_ONLY;
                return s;
              }()})
-      /* Every method this build can run goes through the audit, the cross-rank
-         check and the metrics, so a method joins the sweep by being registered
-         rather than by being remembered. */
       for (std::string const &method : Part::methods())
         for (int n : {1, 2, 3, 4, 7, 8})
           c.push_back({spec, method, n});
@@ -1765,10 +1605,8 @@ TEST_CASE("decompose: ghosts name only entities the rank already holds",
 namespace {
 
 //! The number of (face, edge) facets that do not have both their sides
-/*! This is the audit invariant a cut face is most likely to break -- it is
-    what the R3 fix in `mesh_audit.cc` exists to state correctly -- and it is
-    decided entirely by which sides get imported, so it can be checked before
-    any mesh is built out of the layouts. */
+/*! The audit invariant a cut face is most likely to break.  It is decided by
+    which sides get imported, so it can be checked from the layouts alone. */
 long lonely_facets(Mesh const &mesh, Part::Decomposition const &d) {
   auto const &s2f = mesh.ds->caccess_intv("m:s>f");
   auto const &s2e = mesh.ds->caccess_intv("m:s>e");
@@ -1805,9 +1643,8 @@ TEST_CASE("decompose: every (face, edge) keeps both its sides", "[partition]") {
 }
 
 TEST_CASE("decompose: without ghosts a cut face loses a side", "[partition]") {
-  /* Ghost_Depth::NONE is offered as a diagnostic, and this is what it costs:
-     the invariant above stops holding the moment a face is cut, which is the
-     whole reason a decomposition carries ghost zones at all. */
+  /* Ghost_Depth::NONE, a diagnostic, breaks the invariant above the moment a
+     face is cut. */
   Case c{mixed_spec(), "slab-x", 3};
   Mesh mesh;
   Part::Decompose_Options dopt;
@@ -1924,11 +1761,8 @@ TEST_CASE("decompose: rejects a zone map it cannot use", "[partition]") {
 }
 
 TEST_CASE("partition: scarce zones fill the low parts", "[partition]") {
-  /* Asking for more parts than there are zones is a legitimate thing to do by
-     accident, and the answer has to be "the first n parts get one zone each".
-     The weight rule alone would put a lone zone at its weight midpoint --
-     part k/2 -- leaving part 0 empty, and an empty part 0 is the one that
-     tends to be looked at first. */
+  /* More parts than zones must give the first n parts one zone each; the
+     weight rule alone would put a lone zone at part k/2. */
   Brick::Spec spec;
   spec.nx = spec.ny = spec.nz = 1;
   Mesh mesh;
@@ -1952,10 +1786,8 @@ TEST_CASE("partition: scarce zones fill the low parts", "[partition]") {
 
 TEST_CASE("extract: one part reproduces the input mesh", "[partition]") {
   /* With the `(is_ghost, global index)` ordering rule the one-rank map is the
-     identity, so this compares every stored array of a real mesh against
-     itself through the whole renumbering path -- the cheapest test available
-     that a map was not quietly permuted, and the reason `Mesh::operator==`
-     had to learn about faces first. */
+     identity, so this compares every stored array against itself through the
+     whole renumbering path. */
   for (Case const &c : cases()) {
     if (c.nparts != 1)
       continue;
@@ -1993,9 +1825,8 @@ TEST_CASE("extract: every partition passes the mesh audit", "[partition]") {
 
 TEST_CASE("extract: degenerate part counts still produce valid meshes",
     "[partition]") {
-  /* One cell, and more parts than there are zones to fill them.  An empty
-     part is a real outcome of asking for more ranks than the mesh can feed,
-     and it has to come out as a well-formed empty mesh rather than a crash. */
+  /* One cell and more parts than zones: an empty part must come out as a
+     well-formed empty mesh. */
   Brick::Spec spec;
   spec.nx = spec.ny = spec.nz = 1;
 
@@ -2031,11 +1862,8 @@ TEST_CASE("extract: degenerate part counts still produce valid meshes",
 /* --------------------------- the global-id side-car ----------------------- */
 
 TEST_CASE("global ids: the side-car round trips", "[partition]") {
-  /* The side-car is the only record of what a partition's entities used to be
-     called -- a `.ume` file has nowhere to put it -- so a run comparing itself
-     against a serial one is trusting this file completely.  What is checked
-     here is that it survives the trip through text and still agrees with the
-     layouts it came from, kind by kind and rank by rank. */
+  /* A `.ume` file has nowhere to record global ids, so a run comparing itself
+     against a serial one trusts this side-car completely. */
   for (Case const &c : cases()) {
     INFO(c.describe());
     Mesh mesh;
@@ -2065,10 +1893,8 @@ TEST_CASE("global ids: the side-car round trips", "[partition]") {
 }
 
 TEST_CASE("global ids: one part is the identity", "[partition]") {
-  /* The same property `extract: one part reproduces the input mesh` rests on,
-     seen from the side-car: at one rank nothing is renumbered, so a reference
-     run reads its own zone indices back unchanged and the comparison it
-     anchors is against the serial mesh rather than against a relabeling. */
+  /* At one rank nothing is renumbered, so a reference run reads its own zone
+     indices back unchanged. */
   Mesh mesh;
   Case const c{mixed_spec(), "linear", 1};
   Part::Decomposition const d = decompose(mesh, c);
@@ -2173,11 +1999,10 @@ TEST_CASE("check: the ranks of a decomposition agree with each other",
   }
 }
 
-/* The reference datasets differ from Decompose's output in two ways that the
-   cross-rank checks used to call errors: feeding a ghost does not make an
-   entity a SOURCE there, and the shared points, edges and faces get copy
-   records of their own alongside the ghosts'.  Rewriting a decomposition into
-   that shape must not change the verdict. */
+/* The reference datasets differ from Decompose's output in two ways: feeding
+   a ghost does not make an entity a SOURCE there, and the shared points, edges
+   and faces get copy records of their own alongside the ghosts'.  Rewriting a
+   decomposition into that shape must not change the verdict. */
 TEST_CASE("check: the reference meshes' copy bookkeeping is accepted",
     "[partition]") {
   Split split;
@@ -2269,11 +2094,9 @@ TEST_CASE("check: the ranks alone are checkable without the serial mesh",
 }
 
 TEST_CASE("check: a permuted copy list is caught", "[partition]") {
-  /* The failure this file exists for.  Swapping two entries of one copy list
-     leaves every length, comm type and mask right, and leaves each rank
-     passing `mesh_audit` on its own -- but the two ranks now disagree about
-     which entity position 0 of the buffer holds, so every gather would put
-     the values on the wrong points.  Nothing local can see it. */
+  /* Swapping two entries of one copy list leaves each rank passing
+     `mesh_audit` on its own, but every gather would put the values on the
+     wrong points.  Nothing local can see it. */
   Split s;
   REQUIRE(s.check().ok());
 
@@ -2487,11 +2310,8 @@ TEST_CASE("metrics: one rank costs nothing", "[partition]") {
 }
 
 TEST_CASE("metrics: the numbers are what extract produces", "[partition]") {
-  /* The whole point of measuring the `Decomposition` rather than the meshes
-     is that a method sweep never has to build them.  That is only worth
-     anything if the two agree exactly, so every counter is pinned against the
-     mesh it predicts -- including the send matrix, which is the one a reader
-     is most likely to take on trust. */
+  /* Measuring the `Decomposition` spares a sweep from building the meshes,
+     which is worth something only if every counter matches them exactly. */
   for (Case const &c : cases()) {
     INFO(c.describe());
     Mesh mesh;
@@ -2539,10 +2359,7 @@ TEST_CASE("metrics: the numbers are what extract produces", "[partition]") {
 
 TEST_CASE(
     "metrics: a scattered zone map costs more than a slab", "[partition]") {
-  /* Reporting these numbers is only useful if they can tell a good
-     decomposition from a bad one, so here is the worst one available.  Every
-     face of the mesh is cut, so every rank talks to every other -- which is
-     the latency half of the story -- and every point it holds is shared. */
+  /* The metrics must tell a good decomposition from the worst one. */
   constexpr int NPARTS = 4;
   Mesh mesh;
   brick(mixed_spec(), mesh);
@@ -2623,18 +2440,10 @@ constexpr char const *KAHYPAR_METHODS[] = {
 
 TEST_CASE("partition: the nets count the traffic the metrics do",
     "[partition]") {
-  /* The claim the whole Mt-KaHyPar dependency rests on, and it needs no
-     library to check.  Sum(lambda-1) over the nets of `Zone_Hypergraph` is
-     not a model of UME's point exchange: it is the count of elements in one
-     direction of one `points.gathscat()`, which `Partition_Metrics` arrives
-     at from entirely the other end, by building the decomposition and
-     counting the copies `extract` will make.
-
-     So the two are held against each other over the whole sweep -- every
-     method this build has, every part count, three meshes -- and no tolerance
-     appears, because they are the same number.  Were this to fail, the
-     hypergraph would have stopped describing the mesh being decomposed and
-     `kahypar` would be minimizing something else. */
+  /* Sum(lambda-1) over the nets of `Zone_Hypergraph` is exactly the element
+     count of one direction of `points.gathscat()`, which `Partition_Metrics`
+     reaches independently; hence no tolerance.  If this fails, `kahypar` is
+     minimizing something else. */
   for (Case const &c : cases()) {
     INFO(c.describe());
     Mesh mesh;
@@ -2662,29 +2471,10 @@ TEST_CASE("partition: the nets count the traffic the metrics do",
 
 TEST_CASE("kahypar: it minimizes the traffic the others only approximate",
     "[partition]") {
-  /* The headline experiment.  Every other method here minimizes something
-     *correlated* with what goes on the wire -- cut faces, a volume
-     surrogate, surface area -- and Mt-KaHyPar minimizes the traffic itself,
-     so the question is whether the difference is worth a dependency.
-
-     Measured over 2, 3, 4, 8 and 16 parts of a 12x10x8 half-tet brick, as
-     `point_lambda1` summed: 1806 for `metis-kway-cut`, 1729 for `block` --
-     which is the best of the dependency-free methods here, and is used as
-     their representative rather than sweeping all nine of them at this size.
-     Against those, over repeated runs, `kahypar` lands between 1666 and 1712,
-     `kahypar-quality` between 1592 and 1649, and `kahypar-det` on 1612 every
-     time.
-
-     So all three beat the graph edge cut comfortably, and that is asserted
-     for all three.  Only the two slower presets are asserted against `block`:
-     the fast one does beat it in every run measured, but by around one
-     percent against a spread of nearly three, which would be a flake rather
-     than a finding.
-
-     The margins are why this mesh is bigger than the one the rest of the file
-     uses.  On the 8x6x4 brick everything lands within a couple of percent of
-     everything else -- a brick split by powers of two is nearly optimal
-     already -- and the gap does not clear the run-to-run spread. */
+  /* `block` stands in for the dependency-free methods.  Only the two slower
+     presets are asserted against it: the fast one's margin is within its
+     run-to-run spread.  The mesh is larger than elsewhere because on 8x6x4
+     the gaps do not clear that spread. */
   if (!have_kahypar())
     SKIP("this build was configured without Mt-KaHyPar");
 
@@ -2720,24 +2510,11 @@ TEST_CASE("kahypar: it minimizes the traffic the others only approximate",
 
 TEST_CASE("kahypar: only the deterministic preset repeats itself",
     "[partition]") {
-  /* `Options::seed` promises that fixing it fixes the partition, and two of
-     these three presets cannot keep that promise: they refine in parallel,
-     and which thread reaches a move first decides the answer.  That is not a
-     seed the library forgot to use -- `mt_kahypar_set_seed` is called before
-     every run here -- and it is why `kahypar-det` exists.
-
-     What is asserted is only that the deterministic preset is deterministic,
-     within one process and one thread pool.  That the other two are *not* is
-     a measurement rather than a contract: on a small enough mesh they will
-     agree by luck, so requiring them to differ would be the flaky test.
-
-     The consequence for the rest of this file is worth stating plainly: the
-     sweep picks its methods up from `Part::methods()`, so every test using
-     `cases()` runs on a *different* `kahypar` partition each time it is run.
-     That is a fuzz test and a good one -- the audit, the cross-rank check and
-     the metrics must hold for any valid zone map -- but a failure of one of
-     them naming `kahypar` may not reproduce, and the zone map it happened on
-     is gone.  `--dump-zone-map` is how to catch one if it ever happens. */
+  /* Two presets refine in parallel, so thread timing decides the answer even
+     though `mt_kahypar_set_seed` is called.  Only `kahypar-det` is asserted
+     deterministic.  Hence every `cases()` test gets a different `kahypar`
+     partition each run; a failure naming it may not reproduce, and
+     `--dump-zone-map` is how to capture one. */
   if (!have_kahypar())
     SKIP("this build was configured without Mt-KaHyPar");
 
@@ -2751,10 +2528,8 @@ TEST_CASE("kahypar: only the deterministic preset repeats itself",
   Part::make("kahypar-det")->assign(mesh, opt, second);
   CHECK(first == second);
 
-  /* And a different seed is allowed to give a different answer, which is the
-     other half of what the option means.  Not required to: the two runs are
-     only checked to be valid, since a coarsening that finds the same optimum
-     from two seeds is a good partitioner rather than a broken one. */
+  /* A different seed may, but need not, give a different answer, so the
+     result is only checked to be valid. */
   opt.seed += 1;
   Part::Zone_Map third;
   Part::make("kahypar-det")->assign(mesh, opt, third);
@@ -2784,11 +2559,8 @@ bool is_rank_order(std::vector<int> const &order, Part::Machine const &mach) {
 
 TEST_CASE("reorder: the machine counts hops between rank numbers",
     "[partition]") {
-  /* Four ranks per node and two nodes per switch, over sixteen ranks: the
-     model is coarse on purpose -- see the header -- so what has to be right
-     is only that it puts the boundaries where the spec says, and that it is
-     a metric-like thing, symmetric and zero on the diagonal, since the
-     placement takes both for granted. */
+  /* Four ranks per node and two nodes per switch.  The placement assumes the
+     distance is symmetric and zero on the diagonal. */
   Part::Machine const mach = Part::parse_machine("4x2", 16);
   REQUIRE(mach.nranks == 16);
   REQUIRE(mach.depth() == 2);
@@ -2830,25 +2602,10 @@ TEST_CASE("reorder: the machine counts hops between rank numbers",
 
 TEST_CASE("reorder: renaming the ranks moves the traffic it does not create",
     "[partition]") {
-  /* What makes reordering safe to do at all is that the zones which were
-     together are still together: every number the methods compete over --
-     duplicated points, cut faces, the total on the wire, the load balance --
-     is the same, and only the labels have moved.  Were that not so,
-     reordering would be a partitioning decision in disguise and would have
-     to be measured as one.
-
-     The comm *matrix*, though, is not simply permuted, and this pins that
-     because it is the trap in the whole idea.  `Owner_Rule::LOWEST_RANK`
-     names the SOURCE of a shared entity by rank number, so an entity held by
-     three ranks is a star centred on the lowest-numbered of them and
-     renaming moves the centre.  Elements do not appear or vanish -- the
-     total is checked to be identical -- but who sends them to whom changes,
-     and so does the neighbour count.
-
-     `place_ranks` therefore rebuilds and re-measures instead of trusting the
-     matrix it chose from.  Measured here: the prediction is 3961 element-
-     hops and the truth is 3957, a tenth of a percent, which is small enough
-     to choose from and too large to report. */
+  /* Renaming must leave every number the methods compete over unchanged.
+     The comm matrix is not simply permuted, though: `Owner_Rule::LOWEST_RANK`
+     picks a shared entity's SOURCE by rank number, so renaming changes who
+     sends to whom.  Hence `place_ranks` rebuilds and re-measures. */
   constexpr int NPARTS = 8;
   Mesh mesh;
   brick(big_spec(0.4), mesh);
@@ -2882,10 +2639,7 @@ TEST_CASE("reorder: renaming the ranks moves the traffic it does not create",
     CHECK(b.total_ghost == a.total_ghost);
   }
 
-  /* Every element still leaves some rank, but not the same one, and the
-     permuted matrix is not the rebuilt matrix.  Both halves are asserted:
-     the first is the invariant, and the second is the reason `place_ranks`
-     exists. */
+  /* The total is invariant; the permuted matrix is not the rebuilt one. */
   long permuted_total = 0, disagreements = 0;
   for (int a = 0; a < NPARTS; ++a)
     for (int b = 0; b < NPARTS; ++b) {
@@ -2921,25 +2675,11 @@ TEST_CASE("reorder: renaming the ranks moves the traffic it does not create",
 
 TEST_CASE("reorder: a scrambled numbering is put back together",
     "[partition]") {
-  /* Eight slabs in a row on two nodes of four.  The numbering `slab-x`
-     produces is already the right one -- ranks 0-3 are one half of the mesh
-     and 4-7 the other, so exactly one of the seven cuts crosses between the
-     nodes -- and that is the first thing checked: a method whose parts are
-     numbered along the mesh must be left alone, or reordering would be
-     churn.
-
-     Interleaving the slabs across the two nodes puts *every* cut on the
-     wire, which is the worst numbering of this partition and is what a
-     launcher assigning ranks round robin over nodes would do to it.  What
-     the placement has to do is find its way back, and it does: 4642
-     element-hops become 698, against 696 for the natural numbering.
-
-     Those last two are the owner star again.  The order recovered is not the
-     one that was scrambled -- it is some other numbering with the same slabs
-     on the same two nodes, and which of a shared point's holders sources it
-     differs between them.  So the bound here is a percent rather than an
-     equality, and the number it is a percent of is the natural numbering's
-     cost rather than the scrambled one's. */
+  /* Eight slabs on two nodes of four.  `slab-x`'s numbering puts one cut
+     across the nodes and must be left alone; interleaving puts every cut
+     across, and placement must recover.  The recovered order differs from
+     the natural one, and so does which holder sources a shared point, so the
+     bound is a percent of the natural cost rather than equality. */
   constexpr int NPARTS = 8;
   Mesh mesh;
   brick(big_spec(0.4), mesh);
@@ -2974,17 +2714,9 @@ TEST_CASE("reorder: a scrambled numbering is put back together",
 
 TEST_CASE("reorder: it never costs more than the order it was given",
     "[partition]") {
-  /* The one promise made, over every method this build has, every part count
-     and all three meshes.  It is not that the placement is optimal -- this is
-     a quadratic assignment problem and nothing here pretends to solve it --
-     but that a user who asks for it cannot be made worse off, which is what
-     lets `--topology` be added to a sweep without a second thought.  It is
-     also a promise that only a measurement can keep, since the matrix the
-     order was chosen from is not the matrix it produces.
-
-     A flat machine is the boundary case and is checked in the same loop: with
-     nothing to choose between the ranks, the numbering the method produced
-     has to survive untouched. */
+  /* Placement is not optimal (it is a quadratic assignment problem), but it
+     must never cost more than the order given.  On a flat machine the
+     method's numbering must survive untouched. */
   for (Case const &c : cases()) {
     INFO(c.describe());
     Mesh mesh;

@@ -89,10 +89,7 @@ std::int64_t swap_delta(Metrics const &m, Machine const &mach,
 
 //! Swap pairs of parts until no single swap improves the cost
 /*! The cost is a non-negative integer and every accepted swap strictly
-    lowers it, so this terminates on its own and needs no sweep count.  The
-    lesson `Partition_BFS.cc` learned about bounded patience applies here
-    too: a cap would be a quality knob set by the size of the last machine
-    anybody tested on. */
+    lowers it, so this terminates without a sweep cap. */
 void refine(Metrics const &m, Machine const &mach, std::vector<int> &order) {
   for (bool moved = true; moved;) {
     moved = false;
@@ -149,9 +146,7 @@ std::vector<int> greedy(Metrics const &m, Machine const &mach) {
 
     order[static_cast<std::size_t>(next)] = best_rank;
     taken[static_cast<std::size_t>(best_rank)] = 1;
-    /* `next` is placed, so it now counts towards everyone else's affinity
-       and stops counting towards its own -- which is why the loop above
-       tests `order` rather than trusting the affinity to have gone stale. */
+    /* `next` now counts towards the affinity of every unplaced part. */
     affinity[static_cast<std::size_t>(next)] = -1;
     for (int p = 0; p < m.nparts; ++p)
       if (order[static_cast<std::size_t>(p)] < 0)
@@ -199,9 +194,7 @@ std::vector<int> reorder_ranks(Metrics const &m, Machine const &mach) {
   refine(m, mach, built);
   refine(m, mach, identity);
 
-  /* Ties go to the identity: relabelling the ranks rewrites every file for
-     nothing unless it buys something, and a machine that cannot tell its
-     ranks apart should leave the numbering the method chose. */
+  /* Ties go to the (refined) identity: a relabelling must buy something. */
   if (hop_cost(m, mach, built) < hop_cost(m, mach, identity))
     return built;
   return identity;
@@ -221,10 +214,9 @@ Rank_Order place_ranks(SOA_Idx::Mesh const &src, Zone_Map const &z2r,
   if (chosen == out.order)
     return out;
 
-  /* What the chosen order predicts and what it produces are two numbers, and
-     this is the one the machine will actually pay: renaming the ranks moves
-     the owner of every shared entity, so the matrix it was chosen from is
-     not quite the matrix it leaves behind. */
+  /* Renaming moves the owner of every shared entity, so re-measure rather
+     than trust the matrix the order was chosen from.  `moved` already holds
+     ranks, hence the identity order below. */
   Zone_Map moved = z2r;
   apply_rank_order(chosen, moved);
   Metrics const after =
