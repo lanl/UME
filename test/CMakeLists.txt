@@ -1072,27 +1072,41 @@ set_tests_properties(partition_metrics_append PROPERTIES
 # rather than the arithmetic the Catch2 tests cover.  --check comes along
 # because a renamed zone map has to survive the cross-rank comparison exactly
 # as an unnamed one does; it is the only test that puts the two together.
+# Like the scale_mesh tests, these run through check_exit_status.cmake: a pass
+# expression would let a run that printed the placement and then failed its
+# --check pass, and WILL_FAIL a bad topology that crashed rather than refused.
 add_test(NAME partition_topology
-  COMMAND ume_partition --ranks 8 --method linear --topology 4x2 --metrics
-          --check --no-write brick.ume
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>8$<SEMICOLON>--method$<SEMICOLON>linear$<SEMICOLON>--topology$<SEMICOLON>4x2$<SEMICOLON>--metrics$<SEMICOLON>--check$<SEMICOLON>--no-write$<SEMICOLON>brick.ume"
+    -DSTATUS=0
+    "-DEXPECT=Topology 4x2: [0-9]+ element-hops"
+    ${_exit_status_check}
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
-set_tests_properties(partition_topology PROPERTIES
-  FIXTURES_REQUIRED brick
-  PASS_REGULAR_EXPRESSION "Topology 4x2: [0-9]+ element-hops")
+set_tests_properties(partition_topology PROPERTIES FIXTURES_REQUIRED brick)
 
+# A command-line error is ume_partition's exit status 2.
 add_test(NAME partition_topology_bad
-  COMMAND ume_partition --ranks 8 --topology 4x0 --no-write brick.ume
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>8$<SEMICOLON>--topology$<SEMICOLON>4x0$<SEMICOLON>--no-write$<SEMICOLON>brick.ume"
+    -DSTATUS=2
+    "-DEXPECT=--topology: bad machine topology \"4x0\""
+    ${_exit_status_check}
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
-set_tests_properties(partition_topology_bad PROPERTIES
-  FIXTURES_REQUIRED brick WILL_FAIL TRUE)
+set_tests_properties(partition_topology_bad PROPERTIES FIXTURES_REQUIRED brick)
 
 # One header and two rows, which is what makes the file plottable.
 add_test(NAME partition_metrics_table
-  COMMAND ${CMAKE_COMMAND} -E cat metrics.csv
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=${CMAKE_COMMAND}
+    "-DARGS=-E$<SEMICOLON>cat$<SEMICOLON>metrics.csv"
+    -DSTATUS=0
+    "-DEXPECT=^method,[^\n]*\nslab-y,4,[^\n]*\nlinear,2,"
+    ${_exit_status_check}
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
 set_tests_properties(partition_metrics_table PROPERTIES
-  FIXTURES_REQUIRED metrics_table
-  PASS_REGULAR_EXPRESSION "^method,[^\n]*\nslab-y,4,[^\n]*\nlinear,2,")
+  FIXTURES_REQUIRED metrics_table)
 
 #############################################################################
 # Optional partitioning libraries
@@ -1140,12 +1154,18 @@ set_tests_properties(partition_audit_all PROPERTIES FIXTURES_REQUIRED parts)
 
 # The flag is recognized wherever it sits among the file names.  Before this
 # was so, `ume_serial part.00000.ume --audit` opened "--audit" as a mesh.
+# Through check_exit_status.cmake, since a pass expression alone would accept
+# an audit that printed its cross-rank heading and then failed.
 add_test(NAME partition_audit_flag_last
-  COMMAND ume_serial part.00000.ume part.00001.ume part.00002.ume --audit
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_serial>
+    "-DARGS=part.00000.ume$<SEMICOLON>part.00001.ume$<SEMICOLON>part.00002.ume$<SEMICOLON>--audit"
+    -DSTATUS=0
+    "-DEXPECT=Cross-rank check\n"
+    ${_exit_status_check}
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
 set_tests_properties(partition_audit_flag_last PROPERTIES
-  FIXTURES_REQUIRED parts
-  PASS_REGULAR_EXPRESSION "Cross-rank check\n")
+  FIXTURES_REQUIRED parts)
 
 #############################################################################
 # Reference meshes
