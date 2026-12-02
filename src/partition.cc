@@ -224,6 +224,8 @@ int main(int argc, char *argv[]) {
       do_check = true;
     } else if (arg == "--no-write") {
       do_write = false;
+    } else if (arg.starts_with("--kokkos-")) {
+      // Ume::initialize() below reads these.
     } else if (arg.starts_with("-") && arg.size() > 1) {
       std::cerr << "ume_partition: unknown option \"" << arg << "\"\n";
       return 2;

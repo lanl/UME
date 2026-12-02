@@ -1012,6 +1012,27 @@ add_test(NAME partition_gen_brick
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
 set_tests_properties(partition_gen_brick PROPERTIES FIXTURES_SETUP brick)
 
+# The --kokkos-* options are Ume::initialize()'s, which runs after the
+# drivers read their own arguments.
+add_test(NAME partition_gen_brick_kokkos_args
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:gen_brick>
+    "-DARGS=--kokkos-num-threads=1$<SEMICOLON>--no-write$<SEMICOLON>2$<SEMICOLON>2$<SEMICOLON>2"
+    -DSTATUS=0
+    "-DEXPECT=^"
+    "-DREJECT=unknown option"
+    ${_exit_status_check})
+add_test(NAME partition_kokkos_args
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--kokkos-num-threads=1$<SEMICOLON>--ranks$<SEMICOLON>2$<SEMICOLON>--no-write$<SEMICOLON>brick.ume"
+    -DSTATUS=0
+    "-DEXPECT=^"
+    "-DREJECT=unknown option"
+    ${_exit_status_check}
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_kokkos_args PROPERTIES FIXTURES_REQUIRED brick)
+
 add_test(NAME partition_split
   COMMAND ume_partition --ranks 3 --method slab-x --audit --global-ids
           brick.ume part
