@@ -366,8 +366,10 @@ int main(int argc, char *argv[]) {
 
   Reference ref;
   if (!opt.compare.empty() && !read_reference(opt.compare, ref)) {
-    std::cerr << "Aborting." << std::endl;
-    return teardown(EXIT_FAILURE);
+    /* Every rank reads the reference, and one that cannot must not leave the
+       others waiting in the gathscat. */
+    comm.abort("this rank could not read the reference gradients");
+    return EXIT_FAILURE; // not reached; abort() is not declared [[noreturn]]
   }
 
   /* Create a mesh instance and attach the communicator to the mesh. */

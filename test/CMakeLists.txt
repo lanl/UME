@@ -1311,6 +1311,16 @@ if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
     WORKING_DIRECTORY ${PARTITION_WORKDIR})
   set_tests_properties(partition_mpi_compare_nan PROPERTIES
     FIXTURES_REQUIRED "nanpart;zgradref")
+  # A reference only some ranks can read has to take the job down, as an
+  # unreadable partition does; one rank shows abort() rather than a return.
+  add_test(NAME partition_mpi_compare_unreadable
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
+      "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>no-such.ref"
+      -DSTATUS=failure
+      "-DEXPECT=\"no-such\\.ref\" for reading.*Transport::abort: this rank could not read the reference"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
 else()
   message(STATUS "Tests: no MPI, so multi-rank tests are not registered")
 endif()
