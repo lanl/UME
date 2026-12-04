@@ -172,7 +172,8 @@ struct Decomposition {
 
     Throws `std::invalid_argument` if `nparts < 1`, if `z2r` is the wrong
     length or names a part outside `[0, nparts)`, if `src` already has ghosts,
-    or if a boundary zone cannot be traced back to a real one. */
+    if a boundary zone cannot be traced back to a real one, or if a map that
+    places an entity on a rank names something `src` does not have. */
 Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
     int nparts, Decompose_Options const &opt = {});
 

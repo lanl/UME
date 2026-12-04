@@ -61,7 +61,7 @@ class CMakeBuilder(cmake.CMakeBuilder):
     build_targets = ["mtkahypar"]
     install_targets = ["install-mtkahypar"]
 
-    def cmake_args(self):
+    def cmake_args(self) -> list[str]:
         spec = self.spec
         return [
             self.define_from_variant("BUILD_SHARED_LIBS", "shared"),

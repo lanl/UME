@@ -136,7 +136,8 @@ std::vector<Cell_Type> select_cells(Spec const &spec);
 /*! `cells` must have `spec.num_cells()` entries, indexed
     `i + nx * (j + ny * k)`.  Throws std::invalid_argument, before anything
     is allocated, if the mesh would have more entities of any kind than its
-    int indices can address. */
+    int indices can address, if a cell size is not positive and finite, or if
+    the origin is not finite. */
 Stats build(
     Spec const &spec, std::vector<Cell_Type> const &cells, SOA_Idx::Mesh &mesh);
 

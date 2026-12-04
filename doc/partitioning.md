@@ -241,8 +241,8 @@ be quietly wrong along every partition boundary.
 ## 4. Conventions
 
 **File naming.**  `<output-base>.%05d.ume`, and `<output-base>.%05d.gid` for
-the side-car.  `ume_mpi` and `ume_serial` both take the base and append the
-suffix themselves.
+the side-car.  `ume_mpi` takes the base and appends the suffix itself;
+`ume_serial` takes the file names.
 
 **Local index order** is `(is_ghost, global index)` lexicographic for every
 entity kind: locals first in ascending serial order, then ghosts in ascending
@@ -498,9 +498,12 @@ Five layers, weakest first.  The first three check bookkeeping; only the last
 two could catch a decomposition that is well formed and still wrong.
 
 1. **`--audit`** runs `mesh_audit` on each partition before writing.  Every
-   partition of every mesh in the test sweep passes the *full* audit
-   unchanged — the only audit change this work needed was teaching the facet
-   check to count ghost sides.
+   partition of every mesh in the test sweep passes it.  This work changed the
+   audit in two places.  The facet check counts ghost sides.  And the
+   unit-normal check skips shared boundary points when the transport makes no
+   exchanges, as `ume_partition`'s and `ume_serial`'s does not: `point_norm` is
+   summed across the ranks that share a point, so one rank alone has only part
+   of it.  `test_loopback.cc` audits a partition with the exchanges made.
 2. **`--check`** (`check_partitions`) compares the ranks against each other,
    which the audit structurally cannot: the entity a `src_idx` names lives in a
    mesh the audit never sees.  Four groups, hardest-hitting last — the neighbor

@@ -33,6 +33,7 @@
 #include <array>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
 #include <cstdint>
@@ -126,8 +127,8 @@ std::pair<double, double> balance_bounds(std::string const &name, int nparts,
 }
 
 //! The total weight each part was given
-std::vector<long> part_weights(Part::Zone_Map const &z2r,
-    std::vector<int> const &wgt, int nparts) {
+std::vector<long> part_weights(
+    Part::Zone_Map const &z2r, std::vector<int> const &wgt, int nparts) {
   std::vector<long> w(static_cast<std::size_t>(nparts), 0);
   for (std::size_t z = 0; z < z2r.size(); ++z)
     if (z2r[z] >= 0)
@@ -168,8 +169,8 @@ TEST_CASE("partition: the method table distinguishes unknown from unavailable",
     }
 }
 
-TEST_CASE("partition: every method covers the real zones exactly",
-    "[partition]") {
+TEST_CASE(
+    "partition: every method covers the real zones exactly", "[partition]") {
   Mesh mesh;
   brick(mixed_spec(), mesh);
   auto const &zmask = mesh.zones.mask;
@@ -240,8 +241,8 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("partition: the split balances the weight it was given",
-    "[partition]") {
+TEST_CASE(
+    "partition: the split balances the weight it was given", "[partition]") {
   Mesh mesh;
   brick(mixed_spec(), mesh);
 
@@ -256,8 +257,8 @@ TEST_CASE("partition: the split balances the weight it was given",
 
     for (std::string const &name : Part::methods())
       for (int nparts : {2, 3, 4, 8}) {
-        INFO(name << " nparts=" << nparts << " vwgt="
-                  << static_cast<int>(vwgt));
+        INFO(
+            name << " nparts=" << nparts << " vwgt=" << static_cast<int>(vwgt));
         opt.nparts = nparts;
         Part::make(name)->assign(mesh, opt, z2r);
 
@@ -284,8 +285,9 @@ TEST_CASE("partition: a slab is contiguous along its axis", "[partition]") {
   Part::Zone_Map z2r;
 
   for (std::size_t axis = 0; axis < 3; ++axis) {
-    char const *const name = (axis == 0) ? "slab-x" : (axis == 1) ? "slab-y"
-                                                                 : "slab-z";
+    char const *const name = (axis == 0) ? "slab-x"
+        : (axis == 1)                    ? "slab-y"
+                                         : "slab-z";
     INFO(name);
     Part::make(name)->assign(mesh, opt, z2r);
 
@@ -301,9 +303,8 @@ TEST_CASE("partition: a slab is contiguous along its axis", "[partition]") {
       double const kb = zcoord[static_cast<std::size_t>(b)][axis];
       return ka != kb ? ka < kb : a < b;
     });
-    CHECK(std::ranges::is_sorted(order, {}, [&z2r](int z) {
-      return z2r[static_cast<std::size_t>(z)];
-    }));
+    CHECK(std::ranges::is_sorted(
+        order, {}, [&z2r](int z) { return z2r[static_cast<std::size_t>(z)]; }));
   }
 }
 
@@ -369,8 +370,8 @@ TEST_CASE("partition: a pencil spans the shortest axis", "[partition]") {
   CHECK(column.size() == 16);
 }
 
-TEST_CASE("partition: boxes cost less to communicate than slabs",
-    "[partition]") {
+TEST_CASE(
+    "partition: boxes cost less to communicate than slabs", "[partition]") {
   /* Four slabs of a 4x4x4 brick cut three whole 4x4 planes; four boxes cut
      one plane and half of another, so they share less surface. */
   constexpr int NPARTS = 4;
@@ -439,8 +440,8 @@ TEST_CASE("partition: the principal axis follows the cloud", "[partition]") {
   std::vector<Vec3> slab;
   for (int i = -1; i <= 1; ++i)
     for (int j = -8; j <= 8; ++j)
-      slab.push_back(Vec3{{static_cast<double>(i), static_cast<double>(j),
-          0.0}});
+      slab.push_back(
+          Vec3{{static_cast<double>(i), static_cast<double>(j), 0.0}});
   CHECK(axis_of(slab)[1] == Approx(1.0));
 
   /* No variance at all -- one zone, or several sharing a centroid -- has no
@@ -531,8 +532,8 @@ TEST_CASE("partition: the two bisections agree on an axis-aligned mesh",
   }
 }
 
-TEST_CASE("partition: the two curves differ in exactly one property",
-    "[partition]") {
+TEST_CASE(
+    "partition: the two curves differ in exactly one property", "[partition]") {
   /* Both curves are bijections onto `[0, 8^bits)`.  Hilbert always steps to a
      neighbouring cell; Z-order jumps the width of the block it leaves at each
      power-of-two boundary.  At the production 21 bits the lattice has 2^63
@@ -548,9 +549,8 @@ TEST_CASE("partition: the two curves differ in exactly one property",
       for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j)
           for (int k = 0; k < n; ++k) {
-            std::array<std::uint32_t, 3> const q{
-                static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(j),
-                static_cast<std::uint32_t>(k)};
+            std::array<std::uint32_t, 3> const q{static_cast<std::uint32_t>(i),
+                static_cast<std::uint32_t>(j), static_cast<std::uint32_t>(k)};
             std::uint64_t const h = hilbert ? Part::hilbert_index(q, bits)
                                             : Part::morton_index(q, bits);
             INFO("at (" << i << ", " << j << ", " << k << ')');
@@ -678,8 +678,8 @@ TEST_CASE("partition: round robin deals one zone at a time", "[partition]") {
   }
 }
 
-TEST_CASE("partition: a scattered partition pays for its scattering",
-    "[partition]") {
+TEST_CASE(
+    "partition: a scattered partition pays for its scattering", "[partition]") {
   /* The brick is 5 wide against 8 parts so that neither method's period can
      line up with the mesh's rows (see the aliasing test below). */
   constexpr int NPARTS = 8;
@@ -761,8 +761,8 @@ TEST_CASE("partition: round robin aliases against the mesh it deals over",
 
   /* A stack of slabs still moves more points than a grid of boxes; what it
      wins is that each slab has only two neighbors. */
-  CHECK(m_rr.kinds[Part::POINT].duplicated >
-      m_box.kinds[Part::POINT].duplicated);
+  CHECK(
+      m_rr.kinds[Part::POINT].duplicated > m_box.kinds[Part::POINT].duplicated);
   CHECK(m_rr.max_neighbors < m_box.max_neighbors);
 }
 
@@ -791,10 +791,10 @@ TEST_CASE("partition: the seed alone decides the shuffle", "[partition]") {
   for (std::size_t i = 0; i < v.size() && !split_differently; ++i)
     for (std::size_t j = i + 1; j < v.size(); ++j) {
       auto const [x, y] = std::pair{v[i], v[j]};
-      bool const together_a = a[static_cast<std::size_t>(x)] ==
-          a[static_cast<std::size_t>(y)];
-      bool const together_c = c[static_cast<std::size_t>(x)] ==
-          c[static_cast<std::size_t>(y)];
+      bool const together_a =
+          a[static_cast<std::size_t>(x)] == a[static_cast<std::size_t>(y)];
+      bool const together_c =
+          c[static_cast<std::size_t>(x)] == c[static_cast<std::size_t>(y)];
       if (together_a != together_c) {
         split_differently = true;
         break;
@@ -803,17 +803,17 @@ TEST_CASE("partition: the seed alone decides the shuffle", "[partition]") {
   CHECK(split_differently);
 }
 
-TEST_CASE("partition: the dual graph is the mesh's own adjacency",
-    "[partition]") {
+TEST_CASE(
+    "partition: the dual graph is the mesh's own adjacency", "[partition]") {
   /* `bfs` and the library methods consume these arrays directly: a symmetric
      CSR over the real zones only, with ascending rows and no self loops. */
   for (Brick::Spec const &spec : {[] {
-         Brick::Spec s;
-         s.nx = 4;
-         s.ny = 3;
-         s.nz = 2;
-         return s;
-       }(),
+                                    Brick::Spec s;
+                                    s.nx = 4;
+                                    s.ny = 3;
+                                    s.nz = 2;
+                                    return s;
+                                  }(),
            [] {
              Brick::Spec s;
              s.nx = 3;
@@ -871,8 +871,8 @@ TEST_CASE("partition: the dual graph is the mesh's own adjacency",
         std::span<int const> const back = g.neighbors(b);
         auto const it = std::ranges::find(back, a);
         REQUIRE(it != back.end());
-        REQUIRE(g.weights(b)[static_cast<std::size_t>(it - back.begin())] ==
-            w[i]);
+        REQUIRE(
+            g.weights(b)[static_cast<std::size_t>(it - back.begin())] == w[i]);
       }
     }
 
@@ -881,8 +881,7 @@ TEST_CASE("partition: the dual graph is the mesh's own adjacency",
        two zones here share two faces. */
     Part::Metrics const m = Part::measure(mesh,
         Part::build_decomposition(mesh,
-            Part::Zone_Map(static_cast<std::size_t>(mesh.zones.size()), 0),
-            1));
+            Part::Zone_Map(static_cast<std::size_t>(mesh.zones.size()), 0), 1));
     CHECK(static_cast<long>(g.adjncy.size()) == 2 * m.interior_faces);
   }
 }
@@ -916,8 +915,8 @@ TEST_CASE("partition: the dual graph weighs the edges it was asked to",
     /* Areas are scaled with the largest face at `AREA_SCALE`, and here the
        largest is the one normal to x: 2 by 4 against 1 by 4 and 1 by 2. */
     std::array<int, 3> const want{1, 1, 1};
-    std::array<int, 3> const want_area{Part::AREA_SCALE, Part::AREA_SCALE / 2,
-        Part::AREA_SCALE / 4};
+    std::array<int, 3> const want_area{
+        Part::AREA_SCALE, Part::AREA_SCALE / 2, Part::AREA_SCALE / 4};
 
     for (int a = 0; a < g.nverts; ++a) {
       std::span<int const> const nbr = g.neighbors(a);
@@ -1000,8 +999,8 @@ TEST_CASE("partition: the hypergraph is the points over the real zones",
   CHECK(h.nnets < mesh.points.size()); //!< the surface really was dropped
 }
 
-TEST_CASE("partition: growing a part never looks at a coordinate",
-    "[partition]") {
+TEST_CASE(
+    "partition: growing a part never looks at a coordinate", "[partition]") {
   /* `bfs` sees only which zones share a face, so moving the points anywhere
      must not change its answer. */
   constexpr int NPARTS = 8;
@@ -1067,8 +1066,8 @@ TEST_CASE("partition: a grown part comes out in one piece", "[partition]") {
   }
 }
 
-TEST_CASE("partition: a grown cut competes with a geometric one",
-    "[partition]") {
+TEST_CASE(
+    "partition: a grown cut competes with a geometric one", "[partition]") {
   /* On a brick, matching `block` is the most a coordinate-blind method can
      do.  The greedy grows a shell before a slab, so a cut can settle on the
      wrong one of a piece's two natural planes; hence a ratio bound. */
@@ -1116,8 +1115,8 @@ TEST_CASE("partition: a grown cut competes with a geometric one",
   }
 }
 
-TEST_CASE("partition: refinement pays for the growth's mistakes",
-    "[partition]") {
+TEST_CASE(
+    "partition: refinement pays for the growth's mistakes", "[partition]") {
   /* Summed over part counts, not pointwise: refining a cut hands the
      recursion different halves, so a single count can get worse. */
   //! The two costs the refinement is aimed at, and the one it minimizes
@@ -1190,8 +1189,8 @@ bool have_metis() {
 }
 
 //! What one method costs on one mesh at one part count
-Part::Metrics cost(Mesh &mesh, std::string const &method, int nparts,
-    Part::Options opt = {}) {
+Part::Metrics cost(
+    Mesh &mesh, std::string const &method, int nparts, Part::Options opt = {}) {
   opt.nparts = nparts;
   Part::Zone_Map z2r;
   Part::make(method)->assign(mesh, opt, z2r);
@@ -1231,8 +1230,8 @@ TEST_CASE("metis: a box mesh comes back cut the way the grid cuts it",
       INFO(method);
       Part::Metrics const m = cost(mesh, method, nparts);
       CHECK(m.cut_faces == box.cut_faces);
-      CHECK(m.kinds[Part::POINT].duplicated ==
-          box.kinds[Part::POINT].duplicated);
+      CHECK(
+          m.kinds[Part::POINT].duplicated == box.kinds[Part::POINT].duplicated);
     }
   }
 
@@ -1294,8 +1293,8 @@ TEST_CASE("partition: nparts must be positive", "[partition]") {
   Part::Zone_Map z2r;
   for (int bad : {0, -1}) {
     opt.nparts = bad;
-    CHECK_THROWS_AS(Part::make("linear")->assign(mesh, opt, z2r),
-        std::invalid_argument);
+    CHECK_THROWS_AS(
+        Part::make("linear")->assign(mesh, opt, z2r), std::invalid_argument);
   }
 }
 
@@ -1346,8 +1345,8 @@ struct Case {
   std::string describe() const {
     std::ostringstream os;
     os << spec.nx << 'x' << spec.ny << 'x' << spec.nz
-       << " tets=" << spec.tet_fraction << ' ' << method << " nparts="
-       << nparts;
+       << " tets=" << spec.tet_fraction << ' ' << method
+       << " nparts=" << nparts;
     return os.str();
   }
 };
@@ -1356,12 +1355,12 @@ std::vector<Case> const &cases() {
   static std::vector<Case> const v = [] {
     std::vector<Case> c;
     for (auto const &spec : {[] {
-           Brick::Spec s;
-           s.nx = 4;
-           s.ny = 3;
-           s.nz = 2;
-           return s;
-         }(),
+                               Brick::Spec s;
+                               s.nx = 4;
+                               s.ny = 3;
+                               s.nz = 2;
+                               return s;
+                             }(),
              [] {
                Brick::Spec s;
                s.nx = 3;
@@ -1387,8 +1386,8 @@ std::vector<Case> const &cases() {
   return v;
 }
 
-Part::Decomposition decompose(Mesh &mesh, Case const &c,
-    Part::Decompose_Options const &dopt = {}) {
+Part::Decomposition decompose(
+    Mesh &mesh, Case const &c, Part::Decompose_Options const &dopt = {}) {
   brick(c.spec, mesh);
   Part::Options opt;
   opt.nparts = c.nparts;
@@ -1615,8 +1614,8 @@ long lonely_facets(Mesh const &mesh, Part::Decomposition const &d) {
     std::vector<std::pair<int, int>> fe;
     for (int i = 0; i < d.sides.size(r); ++i) {
       int const s = d.sides.global_index(r, i);
-      fe.emplace_back(s2f[static_cast<std::size_t>(s)],
-          s2e[static_cast<std::size_t>(s)]);
+      fe.emplace_back(
+          s2f[static_cast<std::size_t>(s)], s2e[static_cast<std::size_t>(s)]);
     }
     std::ranges::sort(fe);
     for (std::size_t i = 0; i < fe.size();) {
@@ -1685,8 +1684,8 @@ TEST_CASE("decompose: boundary zones follow their real zone", "[partition]") {
     int const z = s2z[static_cast<std::size_t>(s)];
     if (zmask[z] >= 0)
       continue; // phantom-sides-only: the side is in the real zone already
-    int const real = s2z[static_cast<std::size_t>(
-        s2s2[static_cast<std::size_t>(s)])];
+    int const real =
+        s2z[static_cast<std::size_t>(s2s2[static_cast<std::size_t>(s)])];
     CHECK(d.zones.owner[static_cast<std::size_t>(z)] ==
         d.zones.owner[static_cast<std::size_t>(real)]);
     checked += 1;
@@ -1745,9 +1744,9 @@ TEST_CASE("decompose: rejects a zone map it cannot use", "[partition]") {
   Part::Zone_Map z2r;
   Part::make("linear")->assign(mesh, opt, z2r);
 
-  CHECK_THROWS_AS(Part::build_decomposition(mesh, z2r, 0), std::invalid_argument);
   CHECK_THROWS_AS(
-      Part::build_decomposition(mesh, Part::Zone_Map{0, 1}, 2),
+      Part::build_decomposition(mesh, z2r, 0), std::invalid_argument);
+  CHECK_THROWS_AS(Part::build_decomposition(mesh, Part::Zone_Map{0, 1}, 2),
       std::invalid_argument);
 
   Part::Zone_Map bad = z2r;
@@ -1758,6 +1757,44 @@ TEST_CASE("decompose: rejects a zone map it cannot use", "[partition]") {
     }
   CHECK_THROWS_AS(
       Part::build_decomposition(mesh, bad, 2), std::invalid_argument);
+}
+
+TEST_CASE(
+    "decompose: rejects a mesh whose maps name what it lacks", "[partition]") {
+  using Catch::Matchers::ContainsSubstring;
+  using Catch::Matchers::MessageMatches;
+
+  Mesh mesh;
+  brick(mixed_spec(), mesh);
+  Part::Options opt;
+  opt.nparts = 2;
+  Part::Zone_Map z2r;
+  Part::make("linear")->assign(mesh, opt, z2r);
+
+  SECTION("a side in a zone past the last") {
+    mesh.ds->access_intv("m:s>z")[0] = mesh.zones.size();
+    CHECK_THROWS_MATCHES(Part::build_decomposition(mesh, z2r, 2),
+        std::invalid_argument, MessageMatches(ContainsSubstring("side 0")));
+  }
+  SECTION("a corner in no zone") {
+    mesh.ds->access_intv("m:c>z")[0] = -1;
+    CHECK_THROWS_MATCHES(Part::build_decomposition(mesh, z2r, 2),
+        std::invalid_argument, MessageMatches(ContainsSubstring("corner 0")));
+  }
+  SECTION("a side on a point past the last") {
+    mesh.ds->access_intv("m:s>p2")[0] = mesh.points.size();
+    CHECK_THROWS_MATCHES(Part::build_decomposition(mesh, z2r, 2),
+        std::invalid_argument, MessageMatches(ContainsSubstring("point")));
+  }
+  SECTION("a side in a zone that has mask 0") {
+    /* A boundary zone: no other zone takes its rank from it. */
+    auto const z = std::ranges::find_if(
+        mesh.zones.mask, [](short const m) { return m < 0; });
+    REQUIRE(z != mesh.zones.mask.end());
+    *z = 0;
+    CHECK_THROWS_MATCHES(Part::build_decomposition(mesh, z2r, 2),
+        std::invalid_argument, MessageMatches(ContainsSubstring("mask 0")));
+  }
 }
 
 TEST_CASE("partition: scarce zones fill the low parts", "[partition]") {
@@ -1816,7 +1853,8 @@ TEST_CASE("extract: every partition passes the mesh audit", "[partition]") {
       Ume::attach_serial_transport(part);
       Part::extract(mesh, d, r, part);
       std::ostringstream report;
-      bool const ok = SOA_Idx::audit(part, report, SOA_Idx::Audit_Options{}).ok();
+      bool const ok =
+          SOA_Idx::audit(part, report, SOA_Idx::Audit_Options{}).ok();
       INFO(report.str());
       CHECK(ok);
     }
@@ -1959,7 +1997,8 @@ std::vector<Mesh const *> view(
   return v;
 }
 
-//! A three-way split of the mixed brick, for the tests that break one on purpose
+//! A three-way split of the mixed brick, for the tests that break one on
+//! purpose
 struct Split {
   Mesh mesh;
   std::vector<std::unique_ptr<Mesh>> parts;
@@ -1997,6 +2036,93 @@ TEST_CASE("check: the ranks of a decomposition agree with each other",
     CHECK(res.problems == 0);
     CHECK(res.checks > 0);
   }
+}
+
+TEST_CASE("decompose: an edge no side names goes where its endpoints are",
+    "[partition]") {
+  /* Two cells along x, one to a rank.  The points are numbered x-fastest, so
+     0 is at x == 0, on rank 0 alone, and 2 and 11 are at x == 2, on rank 1
+     alone. */
+  Brick::Spec spec;
+  spec.nx = 2;
+
+  auto split = [&spec](
+                   int const p1, int const p2, int const nparts, Mesh &mesh) {
+    brick(spec, mesh);
+    int const e = mesh.edges.size();
+    mesh.edges.resize(e + 1, e + 1, 0);
+    mesh.edges.mask[static_cast<std::size_t>(e)] = 1;
+    mesh.edges.comm_type[static_cast<std::size_t>(e)] =
+        SOA_Idx::Entity::INTERNAL;
+    mesh.ds->access_intv("m:e>p1")[static_cast<std::size_t>(e)] = p1;
+    mesh.ds->access_intv("m:e>p2")[static_cast<std::size_t>(e)] = p2;
+
+    Part::Options opt;
+    opt.nparts = nparts;
+    Part::Zone_Map z2r;
+    Part::make("slab-x")->assign(mesh, opt, z2r);
+    return Part::build_decomposition(mesh, std::move(z2r), nparts);
+  };
+
+  SECTION("both on one rank, which is not rank 0") {
+    for (int const nparts : {1, 2}) {
+      INFO("nparts " << nparts);
+      Mesh mesh;
+      Part::Decomposition const d = split(2, 11, nparts, mesh);
+      int const e = mesh.edges.size() - 1;
+      REQUIRE(d.edges.holders[e].size() == 1);
+      CHECK(d.edges.holders[e][0] == nparts - 1);
+      CHECK(d.points.holders[2].size() == 1);
+
+      auto const parts = extract_all(mesh, d);
+      std::ostringstream report;
+      CHECK(Part::check_partitions(mesh, view(parts), report).ok());
+      for (auto const &part : parts)
+        CHECK(SOA_Idx::audit(*part, report, SOA_Idx::Audit_Options{}).ok());
+      INFO(report.str());
+    }
+  }
+
+  SECTION("on no rank together") {
+    Mesh mesh;
+    Part::Decomposition const d = split(0, 11, 2, mesh);
+    int const e = mesh.edges.size() - 1;
+    REQUIRE(d.edges.holders[e].size() == 1);
+    CHECK(d.edges.holders[e][0] == 0);
+    CHECK(d.points.holders[11].size() == 2);
+
+    auto const parts = extract_all(mesh, d);
+    std::ostringstream report;
+    CHECK(Part::check_partitions(mesh, view(parts), report).ok());
+    INFO(report.str());
+  }
+}
+
+TEST_CASE("audit: a shared boundary point is not held to part of its normal",
+    "[partition]") {
+  /* Dealing tets round robin leaves ranks holding a point of the brick's
+     surface but none of the surface around it. */
+  Brick::Spec spec;
+  spec.nx = spec.ny = spec.nz = 3;
+  spec.tet_fraction = 1.0;
+  Mesh mesh;
+  Part::Decomposition const d = decompose(mesh, Case{spec, "roundrobin", 7});
+
+  int without_a_normal = 0;
+  for (auto const &part : extract_all(mesh, d)) {
+    std::ostringstream report;
+    bool const ok =
+        SOA_Idx::audit(*part, report, SOA_Idx::Audit_Options{}).ok();
+    INFO(report.str());
+    CHECK(ok);
+    auto const &norm = part->ds->caccess_vec3v("point_norm");
+    for (int p = 0; p < part->points.local_size(); ++p)
+      if (part->points.mask[static_cast<std::size_t>(p)] < 0 &&
+          !(vectormag(norm[static_cast<std::size_t>(p)]) > 0.5))
+        without_a_normal += 1;
+  }
+  /* Or the audits above had nothing to skip. */
+  CHECK(without_a_normal > 0);
 }
 
 /* The reference datasets differ from Decompose's output in two ways: feeding
@@ -2134,8 +2260,8 @@ TEST_CASE("check: a copy list that outgrows its source list is caught",
   CHECK(res.failed_checks == 1);
 }
 
-TEST_CASE("check: a ghost pointed at the wrong source is caught",
-    "[partition]") {
+TEST_CASE(
+    "check: a ghost pointed at the wrong source is caught", "[partition]") {
   Split s;
   REQUIRE(s.check().ok());
 
@@ -2438,8 +2564,8 @@ constexpr char const *KAHYPAR_METHODS[] = {
 
 } // namespace
 
-TEST_CASE("partition: the nets count the traffic the metrics do",
-    "[partition]") {
+TEST_CASE(
+    "partition: the nets count the traffic the metrics do", "[partition]") {
   /* Sum(lambda-1) over the nets of `Zone_Hypergraph` is exactly the element
      count of one direction of `points.gathscat()`, which `Partition_Metrics`
      reaches independently; hence no tolerance.  If this fails, `kahypar` is
@@ -2508,8 +2634,8 @@ TEST_CASE("kahypar: it minimizes the traffic the others only approximate",
   }
 }
 
-TEST_CASE("kahypar: only the deterministic preset repeats itself",
-    "[partition]") {
+TEST_CASE(
+    "kahypar: only the deterministic preset repeats itself", "[partition]") {
   /* Two presets refine in parallel, so thread timing decides the answer even
      though `mt_kahypar_set_seed` is called.  Only `kahypar-det` is asserted
      deterministic.  Hence every `cases()` test gets a different `kahypar`
@@ -2557,8 +2683,8 @@ bool is_rank_order(std::vector<int> const &order, Part::Machine const &mach) {
 
 } // namespace
 
-TEST_CASE("reorder: the machine counts hops between rank numbers",
-    "[partition]") {
+TEST_CASE(
+    "reorder: the machine counts hops between rank numbers", "[partition]") {
   /* Four ranks per node and two nodes per switch.  The placement assumes the
      distance is symmetric and zero on the diagonal. */
   Part::Machine const mach = Part::parse_machine("4x2", 16);
@@ -2629,7 +2755,8 @@ TEST_CASE("reorder: renaming the ranks moves the traffic it does not create",
   CHECK(after.cut_face_points == before.cut_face_points);
   CHECK(after.interior_faces == before.interior_faces);
   CHECK(after.total_comm_elems() == before.total_comm_elems());
-  CHECK(after.kinds[Part::ZONE].imbalance == before.kinds[Part::ZONE].imbalance);
+  CHECK(
+      after.kinds[Part::ZONE].imbalance == before.kinds[Part::ZONE].imbalance);
   for (int k = 0; k < Part::NKINDS; ++k) {
     INFO(Part::kind_name(k));
     auto const &a = before.kinds[static_cast<std::size_t>(k)];
@@ -2661,20 +2788,18 @@ TEST_CASE("reorder: renaming the ranks moves the traffic it does not create",
   /* And the two ways of getting it wrong are refused rather than silently
      truncated, because both would produce a partition that is well formed
      and not the one asked for. */
-  CHECK_THROWS_AS(
-      Part::hop_cost(before, mach, identity_order(NPARTS - 1)),
+  CHECK_THROWS_AS(Part::hop_cost(before, mach, identity_order(NPARTS - 1)),
       std::invalid_argument);
   Part::Zone_Map copy = z2r;
-  CHECK_THROWS_AS(
-      Part::apply_rank_order(std::vector<int>{0, 1, 2}, copy),
+  CHECK_THROWS_AS(Part::apply_rank_order(std::vector<int>{0, 1, 2}, copy),
       std::invalid_argument);
   CHECK_THROWS_AS(
       Part::reorder_ranks(before, Part::parse_machine("2", NPARTS - 1)),
       std::invalid_argument);
 }
 
-TEST_CASE("reorder: a scrambled numbering is put back together",
-    "[partition]") {
+TEST_CASE(
+    "reorder: a scrambled numbering is put back together", "[partition]") {
   /* Eight slabs on two nodes of four.  `slab-x`'s numbering puts one cut
      across the nodes and must be left alone; interleaving puts every cut
      across, and placement must recover.  The recovered order differs from
@@ -2712,8 +2837,8 @@ TEST_CASE("reorder: a scrambled numbering is put back together",
   CHECK(fixed.after <= kept.before + kept.before / 100);
 }
 
-TEST_CASE("reorder: it never costs more than the order it was given",
-    "[partition]") {
+TEST_CASE(
+    "reorder: it never costs more than the order it was given", "[partition]") {
   /* Placement is not optimal (it is a quadratic assignment problem), but it
      must never cost more than the order given.  On a flat machine the
      method's numbering must survive untouched. */

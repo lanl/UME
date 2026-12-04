@@ -19,12 +19,16 @@
 #include "Ume/Brick_Mesh.hh"
 #include "Ume/gradient.hh"
 #include "Ume/mesh_audit.hh"
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <climits>
+#include <limits>
 #include <sstream>
+#include <string>
+#include <vector>
 
 using namespace Ume;
 using Ume::SOA_Idx::Mesh;
@@ -213,6 +217,29 @@ TEST_CASE(
         MessageMatches(
             ContainsSubstring("sides") && ContainsSubstring("2147483647")));
     CHECK(mesh.sides.size() == 0);
+  }
+
+  SECTION("a cell size or origin that is not a usable number") {
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    double const inf = std::numeric_limits<double>::infinity();
+    for (double const bad : {0.0, -1.0, nan, inf}) {
+      INFO("spacing " << bad);
+      Brick::Spec spec;
+      spec.dy = bad;
+      Mesh mesh;
+      Ume::attach_serial_transport(mesh);
+      CHECK_THROWS_MATCHES(Brick::build(spec, mesh), std::invalid_argument,
+          MessageMatches(ContainsSubstring("cell size")));
+    }
+    for (double const bad : {nan, inf}) {
+      INFO("origin " << bad);
+      Brick::Spec spec;
+      spec.z0 = bad;
+      Mesh mesh;
+      Ume::attach_serial_transport(mesh);
+      CHECK_THROWS_MATCHES(Brick::build(spec, mesh), std::invalid_argument,
+          MessageMatches(ContainsSubstring("origin")));
+    }
   }
 
   SECTION("a small brick still builds") {
@@ -582,7 +609,8 @@ TEST_CASE(
     INFO(report.str());
     CHECK_FALSE(res.ok());
     CHECK_THAT(report.str(),
-        Catch::Matchers::ContainsSubstring("a side with no partner carries -1"));
+        Catch::Matchers::ContainsSubstring(
+            "a side with no partner carries -1"));
   }
 
   SECTION("but a real side still has to have one") {
@@ -767,6 +795,50 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
     CHECK_FALSE(res.ok());
     CHECK_THAT(report.str(),
         Catch::Matchers::ContainsSubstring("m:z>c inverts m:c>z"));
+  }
+
+  SECTION("a report past max_reports is left out whole") {
+    [[maybe_unused]] auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
+    mesh.ds->access_intv("m:c>z")[0] = mesh.zones.size() - 1;
+
+    SOA_Idx::Audit_Options derived_opts;
+    derived_opts.topology = false;
+    derived_opts.masks = false;
+    derived_opts.geometry = false;
+    derived_opts.parallel = false;
+    derived_opts.max_reports = 1;
+    auto const res = SOA_Idx::audit(mesh, report, derived_opts);
+    INFO(report.str());
+    CHECK(res.problems > res.failed_checks);
+    std::istringstream lines{report.str()};
+    for (std::string line; std::getline(lines, line);)
+      CHECK_THAT(line, Catch::Matchers::StartsWith("  ["));
+  }
+
+  SECTION("derived geometry that is not a number") {
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    auto first = [](std::vector<short> const &mask, auto const &wanted) {
+      return static_cast<size_t>(
+          std::ranges::find_if(mask, wanted) - mask.begin());
+    };
+    size_t const p = first(mesh.points.mask, [](short m) { return m < 0; });
+    size_t const c = first(mesh.corners.mask, [](short m) { return m >= 1; });
+    size_t const s = first(mesh.sides.mask, [](short m) { return m >= 1; });
+    mesh.ds->access_vec3v("point_norm")[p] = Vec3(nan);
+    mesh.ds->access_vec3v("corner_csurf")[c] = Vec3(nan);
+    mesh.ds->access_vec3v("side_surz")[s] = Vec3(nan);
+
+    SOA_Idx::Audit_Options geometry_opts;
+    geometry_opts.topology = false;
+    geometry_opts.masks = false;
+    geometry_opts.derived = false;
+    geometry_opts.parallel = false;
+    auto const res = SOA_Idx::audit(mesh, report, geometry_opts);
+    INFO(report.str());
+    CHECK(res.failed_checks == 3);
+    for (char const *const check : {"point_norm is a unit vector",
+             "corner_csurf closes", "side_surz closes"})
+      CHECK_THAT(report.str(), Catch::Matchers::ContainsSubstring(check));
   }
 
   /* A map that would index out of bounds has to disable the groups that would

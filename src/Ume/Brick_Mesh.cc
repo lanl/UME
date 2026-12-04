@@ -851,6 +851,13 @@ std::vector<Cell_Type> select_cells(Spec const &spec) {
 Stats build(Spec const &spec, std::vector<Cell_Type> const &cells, Mesh &mesh) {
   if (cells.size() != static_cast<size_t>(checked_num_cells(spec)))
     throw std::invalid_argument("brick: cell list has the wrong length");
+  for (double const d : {spec.dx, spec.dy, spec.dz})
+    if (!(std::isfinite(d) && d > 0.0))
+      throw std::invalid_argument(
+          "brick: the cell size must be positive and finite");
+  if (!(std::isfinite(spec.x0) && std::isfinite(spec.y0) &&
+          std::isfinite(spec.z0)))
+    throw std::invalid_argument("brick: the origin must be finite");
   Census const want = require_indexable(spec, cells);
   Builder builder{spec, cells};
   Stats stats = builder.run(mesh);
@@ -901,19 +908,19 @@ bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
     }
     total_vol += vol;
     double const want = (ncorners == 4) ? cell_vol / 6.0 : cell_vol;
-    if ((ncorners != 4 && ncorners != 8) || std::abs(vol - want) > eps) {
+    if ((ncorners != 4 && ncorners != 8) || !(std::abs(vol - want) <= eps)) {
       /* Only the first bad zone is named, but the sum must run to the end
          for the whole-mesh check below. */
       if (!named_a_zone) {
-        fail("zone volume") << "zone " << z << " has " << ncorners
-                            << " corners and volume " << vol << ", expected "
-                            << want << '\n';
+        fail("zone volume")
+            << "zone " << z << " has " << ncorners << " corners and volume "
+            << vol << ", expected " << want << '\n';
         named_a_zone = true;
       }
     }
   }
   double const want_vol = static_cast<double>(spec.num_cells()) * cell_vol;
-  if (std::abs(total_vol - want_vol) > 1e-10 * want_vol)
+  if (!(std::abs(total_vol - want_vol) <= 1e-10 * want_vol))
     fail("mesh volume") << total_vol << ", expected " << want_vol << '\n';
 
   /* Point masks follow the lattice, and a point in the interior of a face of
@@ -942,7 +949,7 @@ bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
     if (nfaces == 1) {
       Vec3 want(0.0);
       want[static_cast<size_t>(axis)] = side;
-      if (vectormag(point_norm[p] - want) > 1e-12) {
+      if (!(vectormag(point_norm[p] - want) <= 1e-12)) {
         fail("point_norm") << "point " << p << " normal " << point_norm[p]
                            << ", expected " << want << '\n';
         break;

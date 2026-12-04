@@ -61,7 +61,8 @@ int Entity_Layout::local_index(int r, int g) const {
 int Entity_Layout::global_index(int r, int l) const {
   int const nl = local_size(r);
   if (l < nl)
-    return gid[static_cast<std::size_t>(start[static_cast<std::size_t>(r)] + l)];
+    return gid[static_cast<std::size_t>(
+        start[static_cast<std::size_t>(r)] + l)];
   return ggid[static_cast<std::size_t>(
       gstart[static_cast<std::size_t>(r)] + l - nl)];
 }
@@ -172,22 +173,14 @@ void assign_owners(Pairs const &pairs, int nglobal, int nparts, Owner_Rule rule,
 /*! There is no `m:z>s`, so this is a counting sort over the stored map. */
 class Zone_Elements {
 public:
-  Zone_Elements(char const *what, DS_Types::INTV_T const &e2z,
-      std::vector<short> const &emask, int nzones) {
+  Zone_Elements(DS_Types::INTV_T const &e2z, std::vector<short> const &emask,
+      int nzones) {
     int const n = static_cast<int>(emask.size());
-    auto zone_of = [&](int e) {
-      int const z = e2z[static_cast<std::size_t>(e)];
-      if (z < 0 || z >= nzones)
-        throw std::invalid_argument(std::string("build_decomposition: ") +
-            what + ' ' + std::to_string(e) + " names zone " +
-            std::to_string(z) + ", outside [0, " + std::to_string(nzones) +
-            ")");
-      return z;
-    };
-
-    csr_ = build_csr(nzones, n, zone_of, [&emask](int const e) {
-      return emask[static_cast<std::size_t>(e)] >= 1;
-    });
+    csr_ = build_csr(
+        nzones, n,
+        [&e2z](int const e) { return e2z[static_cast<std::size_t>(e)]; },
+        [&emask](
+            int const e) { return emask[static_cast<std::size_t>(e)] >= 1; });
   }
 
   std::span<int const> operator[](int z) const { return csr_[z]; }
@@ -195,6 +188,18 @@ public:
 private:
   CSR csr_;
 };
+
+//! Throw unless `map` takes every non-ghost element to an index in `[0, n)`
+void require_range(char const *elem, char const *target,
+    DS_Types::INTV_T const &map, std::vector<short> const &emask, int const n) {
+  for (std::size_t e = 0; e < emask.size(); ++e) {
+    int const t = map[e];
+    if (emask[e] != 0 && (t < 0 || t >= n))
+      throw std::invalid_argument(std::string("build_decomposition: ") + elem +
+          ' ' + std::to_string(e) + " names " + target + ' ' +
+          std::to_string(t) + ", outside [0, " + std::to_string(n) + ")");
+  }
+}
 
 //! True if any entity of `src` is a ghost
 bool has_ghosts(SOA_Idx::Mesh const &src) {
@@ -261,6 +266,7 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
   auto const &zmask = src.zones.mask;
   auto const &cmask = src.corners.mask;
   auto const &smask = src.sides.mask;
+  auto const &emask = src.edges.mask;
   auto const &fmask = src.faces.mask;
   auto const &amask = src.iotas.mask;
   for (int z = 0; z < zll; ++z)
@@ -280,12 +286,32 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
   auto const &s2p1 = src.ds->caccess_intv("m:s>p1");
   auto const &s2p2 = src.ds->caccess_intv("m:s>p2");
   auto const &a2z = src.ds->caccess_intv("m:a>z");
+  auto const &e2p1 = src.ds->caccess_intv("m:e>p1");
+  auto const &e2p2 = src.ds->caccess_intv("m:e>p2");
   auto const &f2z1 = src.ds->caccess_intv("m:f>z1");
   auto const &f2z2 = src.ds->caccess_intv("m:f>z2");
 
+  require_range("corner", "zone", c2z, cmask, zll);
+  require_range("iota", "zone", a2z, amask, zll);
+  require_range("side", "zone", s2z, smask, zll);
+  require_range("side", "point", s2p1, smask, pll);
+  require_range("side", "point", s2p2, smask, pll);
+  require_range("side", "edge", s2e, smask, ell);
+  require_range("side", "face", s2f, smask, fll);
+  require_range("edge", "point", e2p1, emask, pll);
+  require_range("edge", "point", e2p2, emask, pll);
+
   std::vector<int> const zrank = zone_ranks(src, z2r);
-  auto rank_of_zone = [&zrank](int z) {
-    return zrank[static_cast<std::size_t>(z)];
+  auto rank_of_zone = [&zrank](
+                          int z) { return zrank[static_cast<std::size_t>(z)]; };
+  //! The rank of the zone that corner, side or iota `e` belongs to
+  auto home = [&](char const *elem, int const e, int const z) {
+    int const r = rank_of_zone(z);
+    if (r < 0)
+      throw std::invalid_argument(std::string("build_decomposition: ") + elem +
+          ' ' + std::to_string(e) + " is in zone " + std::to_string(z) +
+          ", which has mask 0");
+    return r;
   };
 
   /* Locals.  Zones, corners, sides and iotas go where their zone goes; a
@@ -297,14 +323,14 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
       zp.emplace_back(z, rank_of_zone(z));
   for (int c = 0; c < cll; ++c)
     if (cmask[c] != 0)
-      cp.emplace_back(c, rank_of_zone(c2z[static_cast<std::size_t>(c)]));
+      cp.emplace_back(c, home("corner", c, c2z[static_cast<std::size_t>(c)]));
   for (int a = 0; a < all; ++a)
     if (amask[a] != 0)
-      ap.emplace_back(a, rank_of_zone(a2z[static_cast<std::size_t>(a)]));
+      ap.emplace_back(a, home("iota", a, a2z[static_cast<std::size_t>(a)]));
   for (int s = 0; s < sll; ++s) {
     if (smask[s] == 0)
       continue;
-    int const r = rank_of_zone(s2z[static_cast<std::size_t>(s)]);
+    int const r = home("side", s, s2z[static_cast<std::size_t>(s)]);
     sp.emplace_back(s, r);
     pp.emplace_back(s2p1[static_cast<std::size_t>(s)], r);
     pp.emplace_back(s2p2[static_cast<std::size_t>(s)], r);
@@ -314,20 +340,50 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
 
   /* A point, edge or face that no side names would otherwise vanish from
      every rank, and a one-rank decomposition would stop reproducing its
-     input.  Rank 0 holds them: nothing references them, so it costs no
-     communication. */
-  auto keep_unreferenced = [](Pairs &p, auto const &mask, int const n) {
+     input.  Rank 0 holds the points and faces: nothing references them, so
+     it costs no communication. */
+  auto keep_unreferenced = [](Pairs &p, auto const &mask, int const n,
+                               auto const &place) {
     std::vector<char> named(static_cast<std::size_t>(n), 0);
     for (auto const &[g, r] : p)
-      if (g >= 0 && g < n)
-        named[static_cast<std::size_t>(g)] = 1;
+      named[static_cast<std::size_t>(g)] = 1;
     for (int g = 0; g < n; ++g)
       if (mask[g] != 0 && !named[static_cast<std::size_t>(g)])
-        p.emplace_back(g, 0);
+        p.emplace_back(g, place(g));
   };
-  keep_unreferenced(pp, src.points.mask, pll);
-  keep_unreferenced(ep, src.edges.mask, ell);
-  keep_unreferenced(fp, fmask, fll);
+  auto const on_rank_0 = [](int) { return 0; };
+
+  /* Such an edge goes where its endpoints are, because extract() renumbers
+     `m:e>p1/p2` on the rank that holds the edge: the lowest rank holding
+     both, or else the lowest holding either, which then takes the other. */
+  bool sorted{false};
+  std::size_t side_named{0};
+  auto const with_its_points = [&](int const e) {
+    if (!sorted) {
+      sort_unique(pp);
+      side_named = pp.size();
+      sorted = true;
+    }
+    int const p1 = e2p1[static_cast<std::size_t>(e)];
+    int const p2 = e2p2[static_cast<std::size_t>(e)];
+    std::span<std::pair<int, int> const> const named{pp.data(), side_named};
+    auto const on1 =
+        std::ranges::equal_range(named, p1, {}, &std::pair<int, int>::first);
+    auto const on2 =
+        std::ranges::equal_range(named, p2, {}, &std::pair<int, int>::first);
+    for (auto const &[g, r] : on1)
+      if (std::ranges::binary_search(on2, r, {}, &std::pair<int, int>::second))
+        return r;
+    int const r = !on1.empty() ? on1.front().second
+        : !on2.empty()         ? on2.front().second
+                               : 0;
+    pp.emplace_back(p1, r);
+    pp.emplace_back(p2, r);
+    return r;
+  };
+  keep_unreferenced(ep, emask, ell, with_its_points);
+  keep_unreferenced(pp, src.points.mask, pll, on_rank_0);
+  keep_unreferenced(fp, fmask, fll, on_rank_0);
 
   Decomposition d;
   d.nparts = nparts;
@@ -395,8 +451,8 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
      Both conditions are "is it already here", so nothing is imported that
      names a point, edge or face this rank does not hold -- which is what lets
      there be no ghost points, edges or faces at all. */
-  Zone_Elements const zone_sides{"side", s2z, smask, zll};
-  Zone_Elements const zone_corners{"corner", c2z, cmask, zll};
+  Zone_Elements const zone_sides{s2z, smask, zll};
+  Zone_Elements const zone_corners{c2z, cmask, zll};
   Pairs gs, gc;
   for (auto const &[z, r] : gz) {
     for (int const s : zone_sides[z])
@@ -498,9 +554,8 @@ void fill_common(SOA_Idx::Entity const &se, SOA_Idx::Entity &de,
       /* A zone, corner or side is real on exactly one rank; it is a SOURCE
          only when somebody else keeps a ghost of it. */
       auto const shadows = comm ? l.ghost_holders[g] : std::span<int const>{};
-      de.comm_type[static_cast<std::size_t>(i)] = shadows.empty()
-          ? SOA_Idx::Entity::INTERNAL
-          : SOA_Idx::Entity::SOURCE;
+      de.comm_type[static_cast<std::size_t>(i)] =
+          shadows.empty() ? SOA_Idx::Entity::INTERNAL : SOA_Idx::Entity::SOURCE;
       for (int const r : shadows)
         srcs[r].push_back(i);
     }
@@ -596,12 +651,13 @@ void extract(SOA_Idx::Mesh const &src, Decomposition const &d, int pe,
       {&src.sides, &dst.sides, &d.sides, false},
       {&src.iotas, &dst.iotas, &d.iotas, false}};
   for (Kind const &k : kinds) {
-    int const nl = k.layout->local_size(pe), ng = k.layout->ghost_local_size(pe);
+    int const nl = k.layout->local_size(pe),
+              ng = k.layout->ghost_local_size(pe);
     k.de->resize(nl, nl + ng, ng);
   }
   for (Kind const &k : kinds)
-    fill_common(
-        *k.se, *k.de, *k.layout, pe, k.shared, k.shared || d.opt.ghost_entity_comm);
+    fill_common(*k.se, *k.de, *k.layout, pe, k.shared,
+        k.shared || d.opt.ghost_entity_comm);
 
   Renumber const p{d.points, pe};
   Renumber const e{d.edges, pe};

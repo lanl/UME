@@ -123,8 +123,8 @@ namespace {
     the case an axis-aligned mesh presents -- so `rib` reproduces `rcb` there
     rather than wandering off by a rounding error. */
 Vec3 dominant_eigenvector(std::array<std::array<double, 3>, 3> a) {
-  std::array<Vec3, 3> vec{Vec3{{1.0, 0.0, 0.0}}, Vec3{{0.0, 1.0, 0.0}},
-      Vec3{{0.0, 0.0, 1.0}}};
+  std::array<Vec3, 3> vec{
+      Vec3{{1.0, 0.0, 0.0}}, Vec3{{0.0, 1.0, 0.0}}, Vec3{{0.0, 0.0, 1.0}}};
 
   for (int sweep = 0; sweep < 32; ++sweep) {
     double off = 0.0;
@@ -193,11 +193,9 @@ Vec3 principal_axis(std::span<int const> v, DS_Types::VEC3V_T const &zcoord,
     return x_axis;
 
   auto raw = [wgt](int z) {
-    return wgt.empty() ? 1.0
-                       : std::max(
-                             static_cast<double>(wgt[static_cast<std::size_t>(
-                                 z)]),
-                             0.0);
+    return wgt.empty()
+        ? 1.0
+        : std::max(static_cast<double>(wgt[static_cast<std::size_t>(z)]), 0.0);
   };
   double total = 0.0;
   for (int const z : v)
@@ -315,7 +313,8 @@ public:
     int const axis = (axis_ >= 0) ? axis_ : longest_axis(v, zcoord);
     std::vector<double> key(static_cast<std::size_t>(mesh.zones.size()), 0.0);
     for (int const z : v)
-      key[static_cast<std::size_t>(z)] = zcoord[static_cast<std::size_t>(z)][static_cast<std::size_t>(axis)];
+      key[static_cast<std::size_t>(z)] =
+          zcoord[static_cast<std::size_t>(z)][static_cast<std::size_t>(axis)];
 
     split_sorted(v, key, wgt, 0, opt.nparts, z2r);
   }
@@ -409,9 +408,8 @@ public:
       auto &key = scratch.key[static_cast<std::size_t>(l.axis)];
       key.assign(static_cast<std::size_t>(mesh.zones.size()), 0.0);
       for (int const z : v)
-        key[static_cast<std::size_t>(z)] = zcoord[static_cast<std::size_t>(z)]
-                                                [static_cast<std::size_t>(
-                                                    l.axis)];
+        key[static_cast<std::size_t>(z)] = zcoord[static_cast<std::size_t>(
+            z)][static_cast<std::size_t>(l.axis)];
     }
 
     split_grid(v, wgt, levels, 0, scratch, z2r);
@@ -463,8 +461,8 @@ void bisect(std::vector<int> const &v, std::span<int const> wgt,
     half[scratch.group[static_cast<std::size_t>(z)] < k1 ? 0 : 1].push_back(z);
 
   bisect(half[0], wgt, zcoord, direction, first_part, k1, scratch, z2r);
-  bisect(half[1], wgt, zcoord, direction, first_part + k1, k - k1, scratch,
-      z2r);
+  bisect(
+      half[1], wgt, zcoord, direction, first_part + k1, k - k1, scratch, z2r);
 }
 
 //! Cut the mesh in two, and each half again, choosing a direction each time

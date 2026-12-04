@@ -645,6 +645,17 @@ set_tests_properties(ume_serial_truncated_mesh ume_serial_intact_mesh
   PROPERTIES
   FIXTURES_REQUIRED ume_serial_meshes
   TIMEOUT 90)
+# A file that is not a mesh at all: its text read as a length asks for more
+# memory than there is, and the exception has to end in a message and exit 1.
+set(_not_a_mesh ${CMAKE_CURRENT_SOURCE_DIR}/txt2bin_point_mesh.txt)
+add_test(NAME ume_serial_not_a_mesh
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_serial>
+    -DARGS=${_not_a_mesh}
+    -DSTATUS=1
+    "-DEXPECT=ume_serial: "
+    ${_exit_status_check})
+set_tests_properties(ume_serial_not_a_mesh PROPERTIES TIMEOUT 90)
 
 # txt2bin driver tests
 
@@ -896,6 +907,18 @@ if(TARGET ume_mpi)
     ume_mpi_unknown_argument ume_mpi_argument_after_iteration_count PROPERTIES
     FIXTURES_REQUIRED ume_mpi_zone_mask_meshes
     TIMEOUT 90)
+
+  # ume_serial_not_a_mesh's file, which has to take the job down through
+  # abort() as an unreadable partition does.
+  configure_file(${_not_a_mesh} ${_zone_mask_dir}/not-a-mesh.00000.ume COPYONLY)
+  add_test(NAME ume_mpi_not_a_mesh
+    COMMAND ${CMAKE_COMMAND}
+      -DARGS=not-a-mesh
+      -DSTATUS=failure
+      "-DEXPECT=Unable to read a mesh from file \"not-a-mesh\\.00000\\.ume\".*Transport::abort: this rank could not read its mesh file"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  set_tests_properties(ume_mpi_not_a_mesh PROPERTIES TIMEOUT 90)
 endif()
 
 # Multi-rank tests
@@ -1032,6 +1055,26 @@ add_test(NAME partition_kokkos_args
     ${_exit_status_check}
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
 set_tests_properties(partition_kokkos_args PROPERTIES FIXTURES_REQUIRED brick)
+
+# A cell size that is no size is a command-line error, exit status 2.
+add_test(NAME partition_gen_brick_bad_spacing
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:gen_brick>
+    "-DARGS=--spacing$<SEMICOLON>1$<SEMICOLON>0$<SEMICOLON>1$<SEMICOLON>--no-write$<SEMICOLON>2$<SEMICOLON>2$<SEMICOLON>2"
+    -DSTATUS=2
+    "-DEXPECT=gen_brick: brick: the cell size must be positive and finite"
+    ${_exit_status_check})
+
+# A mesh file that ends early is exit status 3, as one that will not open is.
+add_test(NAME partition_truncated_mesh
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>2$<SEMICOLON>--no-write$<SEMICOLON>${_ume_serial_dir}/truncated-midway.00000.ume"
+    -DSTATUS=3
+    "-DEXPECT=ume_partition: cannot read a mesh from "
+    ${_exit_status_check})
+set_tests_properties(partition_truncated_mesh PROPERTIES
+  FIXTURES_REQUIRED ume_serial_meshes)
 
 add_test(NAME partition_split
   COMMAND ume_partition --ranks 3 --method slab-x --audit --global-ids

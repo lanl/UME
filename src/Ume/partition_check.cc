@@ -135,8 +135,7 @@ CSR group_by(INTV const &key, int const n, int const nkeys, Keep const &keep) {
 }
 
 Identity::Identity(Mesh const &m)
-    : pc_{&m.ds->caccess_vec3v("pcoord")},
-      e2p1_{&m.ds->caccess_intv("m:e>p1")},
+    : pc_{&m.ds->caccess_vec3v("pcoord")}, e2p1_{&m.ds->caccess_intv("m:e>p1")},
       e2p2_{&m.ds->caccess_intv("m:e>p2")}, c2p_{&m.ds->caccess_intv("m:c>p")},
       c2z_{&m.ds->caccess_intv("m:c>z")}, s2p1_{&m.ds->caccess_intv("m:s>p1")},
       s2p2_{&m.ds->caccess_intv("m:s>p2")}, s2z_{&m.ds->caccess_intv("m:s>z")},
@@ -252,9 +251,8 @@ Signature Identity::operator()(int const kind, int const i) const {
 
   canonicalize(own);
   sig.insert(sig.begin(), std::move(own));
-  if (!ok || std::ranges::any_of(sig, [](Point_Set const &s) {
-        return s.empty();
-      }))
+  if (!ok ||
+      std::ranges::any_of(sig, [](Point_Set const &s) { return s.empty(); }))
     return Signature{};
   return sig;
 }
@@ -323,8 +321,7 @@ private:
   /*! `ghost` says the first is an imported fragment, compared by containment
       (see the header).  An unidentifiable entity passes; `mesh_audit` is
       where that gets reported. */
-  static bool agree(
-      Signature const &a, Signature const &b, bool const ghost) {
+  static bool agree(Signature const &a, Signature const &b, bool const ghost) {
     if (a.empty() || b.empty() || a.size() != b.size())
       return true;
     for (std::size_t i = 0; i < a.size(); ++i)
@@ -465,9 +462,9 @@ void Checker::check_pairing() {
               bool const ghosting = t == Entity::GHOST;
               if (ghosting ? (ot == Entity::COPY || ot == Entity::GHOST)
                            : ot != Entity::SOURCE)
-                where(bad(), nbr.pe, k, lo) << " sources a copy on rank " << r
-                                            << " but its comm type is " << ot
-                                            << '\n';
+                where(bad(), nbr.pe, k, lo)
+                    << " sources a copy on rank " << r
+                    << " but its comm type is " << ot << '\n';
               continue;
             }
             Signature const a = id_[static_cast<std::size_t>(r)](k, li);
@@ -583,9 +580,8 @@ void Checker::check_reassembly() {
     }
     long const want = entity(*serial_, k).size();
     if (total != want)
-      bad() << "the ranks hold " << total << ' '
-            << kname(k) << "s between them, the serial mesh has " << want
-            << '\n';
+      bad() << "the ranks hold " << total << ' ' << kname(k)
+            << "s between them, the serial mesh has " << want << '\n';
   }
 
   /* Counting right is not the same as covering right: a partition that drops

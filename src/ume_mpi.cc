@@ -44,6 +44,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
+#include <exception>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -183,7 +184,14 @@ bool read_mesh(std::string const &basename, int const mype, Mesh &mesh) {
               << std::endl;
     return false;
   }
-  mesh.read(is);
+  /* A file that is not a mesh can ask for more memory than there is. */
+  try {
+    mesh.read(is);
+  } catch (std::exception const &e) {
+    std::cerr << "Unable to read a mesh from file \"" << fname
+              << "\": " << e.what() << std::endl;
+    return false;
+  }
   is.close();
   if (!is) {
     std::cerr << "Unable to read a mesh from file \"" << fname << "\"."

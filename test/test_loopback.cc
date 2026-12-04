@@ -27,6 +27,7 @@
 #include "Ume/Partition.hh"
 #include "Ume/SOA_Idx_Mesh.hh"
 #include "Ume/gradient.hh"
+#include "Ume/mesh_audit.hh"
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -246,6 +247,31 @@ TEST_CASE(
          roundoff. */
       CHECK(worst <= 1e-12 * scale);
     }
+  }
+}
+
+TEST_CASE("loopback: with its exchanges made, every boundary point has a "
+          "unit normal",
+    "[loopback]") {
+  /* The split of test_partition's "audit: a shared boundary point is not held
+     to part of its normal", where the serial transport leaves points without
+     one. */
+  Brick::Spec spec;
+  spec.nx = spec.ny = spec.nz = 3;
+  spec.tet_fraction = 1.0;
+  Ranks ranks(spec, "roundrobin", 7);
+
+  std::vector<std::ostringstream> report(
+      static_cast<std::size_t>(ranks.nparts()));
+  std::vector<int> failed(static_cast<std::size_t>(ranks.nparts()), -1);
+  ranks.group.run([&](int const r) {
+    failed[static_cast<std::size_t>(r)] = SOA_Idx::audit(
+        ranks[r], report[static_cast<std::size_t>(r)], SOA_Idx::Audit_Options{})
+                                              .failed_checks;
+  });
+  for (int r = 0; r < ranks.nparts(); ++r) {
+    INFO("rank " << r << '\n' << report[static_cast<std::size_t>(r)].str());
+    CHECK(failed[static_cast<std::size_t>(r)] == 0);
   }
 }
 

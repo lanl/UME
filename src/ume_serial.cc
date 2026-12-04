@@ -22,6 +22,7 @@
 #include "Ume/process_mgmt.hh"
 #include <algorithm>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -58,7 +59,8 @@ int main(int argc, char *argv[]) {
   }
 
   int status = 0;
-  {
+  /* Caught so that Ume::finalize() is still reached. */
+  try {
     std::vector<Mesh_Ptr> ranks{read_meshes(argc, argv)};
     if (ranks.empty()) {
       status = 1;
@@ -113,6 +115,9 @@ int main(int argc, char *argv[]) {
             ranks[0]->ds->caccess_vec3v("point_norm");
       }
     }
+  } catch (std::exception const &e) {
+    std::cerr << "ume_serial: " << e.what() << '\n';
+    status = 1;
   }
   Ume::finalize();
   return status;

@@ -246,13 +246,12 @@ void Auditor::ranges(bool const report) {
   open("side map ranges");
   /* Which map is the bad one, for the report. */
   auto const culprit = [&](int const s) -> char const * {
-    for (auto const &[name, v, limit] :
-        {std::tuple{"m:s>z", s2z_[s], zll_}, {"m:s>p1", s2p1_[s], pll_},
-            {"m:s>p2", s2p2_[s], pll_}, {"m:s>e", s2e_[s], ell_},
-            {"m:s>f", s2f_[s], fll_}, {"m:s>c1", s2c1_[s], cll_},
-            {"m:s>c2", s2c2_[s], cll_}, {"m:s>s2", s2s2_[s], sll_},
-            {"m:s>s3", s2s3_[s], sll_}, {"m:s>s4", s2s4_[s], sll_},
-            {"m:s>s5", s2s5_[s], sll_}})
+    for (auto const &[name, v, limit] : {std::tuple{"m:s>z", s2z_[s], zll_},
+             {"m:s>p1", s2p1_[s], pll_}, {"m:s>p2", s2p2_[s], pll_},
+             {"m:s>e", s2e_[s], ell_}, {"m:s>f", s2f_[s], fll_},
+             {"m:s>c1", s2c1_[s], cll_}, {"m:s>c2", s2c2_[s], cll_},
+             {"m:s>s2", s2s2_[s], sll_}, {"m:s>s3", s2s3_[s], sll_},
+             {"m:s>s4", s2s4_[s], sll_}, {"m:s>s5", s2s5_[s], sll_}})
       if (!in(v, limit))
         return name;
     return "map";
@@ -264,11 +263,10 @@ void Auditor::ranges(bool const report) {
     if (smask_[s] < 0 && s2s5_[s] != -1)
       flag() << "phantom side " << s << " has m:s>s5 = " << s2s5_[s]
              << ", but a side with no partner carries -1\n";
-    else if (!in(s2z_[s], zll_) || !in(s2p1_[s], pll_) ||
-        !in(s2p2_[s], pll_) || !in(s2e_[s], ell_) || !in(s2f_[s], fll_) ||
-        !in(s2c1_[s], cll_) || !in(s2c2_[s], cll_) || !in(s2s2_[s], sll_) ||
-        !in(s2s3_[s], sll_) || !in(s2s4_[s], sll_) ||
-        (smask_[s] > 0 && !in(s2s5_[s], sll_)))
+    else if (!in(s2z_[s], zll_) || !in(s2p1_[s], pll_) || !in(s2p2_[s], pll_) ||
+        !in(s2e_[s], ell_) || !in(s2f_[s], fll_) || !in(s2c1_[s], cll_) ||
+        !in(s2c2_[s], cll_) || !in(s2s2_[s], sll_) || !in(s2s3_[s], sll_) ||
+        !in(s2s4_[s], sll_) || (smask_[s] > 0 && !in(s2s5_[s], sll_)))
       flag() << "side " << s << " has an out-of-range " << culprit(s)
              << " entry\n";
     else if (s2p1_[s] == s2p2_[s])
@@ -544,12 +542,13 @@ void Auditor::connectivity() {
         want.push_back(r[3]);
       std::sort(orbit.begin(), orbit.end());
       if (!closed || orbit != want) {
-        bad() << "zone " << g[0][0] << ", face " << g[0][1] << " has "
-              << g.size() << " sides ";
-        list(os_, want);
-        os_ << ", but the m:s>s3 ring through side " << first << " is ";
-        list(os_, orbit);
-        os_ << (closed ? "\n" : " and does not close\n");
+        std::ostream &out = bad();
+        out << "zone " << g[0][0] << ", face " << g[0][1] << " has " << g.size()
+            << " sides ";
+        list(out, want);
+        out << ", but the m:s>s3 ring through side " << first << " is ";
+        list(out, orbit);
+        out << (closed ? "\n" : " and does not close\n");
       } else if (g.size() < 3)
         bad() << "zone " << g[0][0] << ", face " << g[0][1] << " has only "
               << g.size() << " sides\n";
@@ -880,11 +879,12 @@ void Auditor::compare_map(char const *const name, char const *const what,
       expect.clear();
       for (size_t t = i; t < j; ++t)
         expect.push_back(want[t][1]);
-      bad() << what << ' ' << k << " has ";
-      list(os_, got);
-      os_ << ", expected ";
-      list(os_, expect);
-      os_ << '\n';
+      std::ostream &out = bad();
+      out << what << ' ' << k << " has ";
+      list(out, got);
+      out << ", expected ";
+      list(out, expect);
+      out << '\n';
     }
     i = j;
   }
@@ -975,9 +975,10 @@ void Auditor::derived() {
         same = in(have[t], zll_) && stamp[have[t]] == z &&
             (t == 0 || have[t - 1] < have[t]);
       if (!same) {
-        bad() << "zone " << z << " has ";
-        list(os_, have);
-        os_ << ", expected " << n << " distinct point-sharing zones\n";
+        std::ostream &out = bad();
+        out << "zone " << z << " has ";
+        list(out, have);
+        out << ", expected " << n << " distinct point-sharing zones\n";
       }
     }
   }
@@ -1062,7 +1063,7 @@ void Auditor::geometry() {
   for (int z = 0; z < zll_ && !enough(); ++z) {
     if (zmask_[z] < 1)
       continue;
-    if (std::abs(cvol[z] - svol[z]) > 1e-12 * std::abs(svol[z]))
+    if (!(std::abs(cvol[z] - svol[z]) <= 1e-12 * std::abs(svol[z])))
       bad() << "zone " << z << " has volume " << cvol[z]
             << " through its corners and " << svol[z] << " through its sides\n";
   }
@@ -1074,7 +1075,7 @@ void Auditor::geometry() {
   for (int z = 0; z < zll_ && !enough(); ++z) {
     if (zmask_[z] == 0)
       continue;
-    if (vectormag(zsurf[z]) > 1e-10 * zscale[z])
+    if (!(vectormag(zsurf[z]) <= 1e-10 * zscale[z]))
       bad() << "zone " << z << " corner surfaces sum to " << zsurf[z]
             << " (facet area scale " << zscale[z] << ")\n";
   }
@@ -1087,18 +1088,25 @@ void Auditor::geometry() {
   for (int z = 0; z < zll_ && !enough(); ++z) {
     if (zmask_[z] < 1)
       continue;
-    if (vectormag(zsurz[z]) > 1e-10 * zscalz[z])
+    if (!(vectormag(zsurz[z]) <= 1e-10 * zscalz[z]))
       bad() << "zone " << z << " side surfaces sum to " << zsurz[z]
             << " (facet area scale " << zscalz[z] << ")\n";
   }
 
+  /* Under a Transport that makes no exchanges, a shared boundary point has
+     only this rank's share of its normal, which may be no share at all. */
+  bool const partial = !m_.comm->does_exchanges();
+  auto const &ptype = m_.points.comm_type;
   start("point_norm is a unit vector on boundary points");
   for (int p = 0; p < pl_ && !enough(); ++p) {
     double const mag = vectormag(point_norm[p]);
-    if (pmask_[p] < 0 && std::abs(mag - 1.0) > 1e-12)
-      bad() << "point " << p << " (mask " << pmask_[p] << ") has |point_norm| "
-            << mag << '\n';
-    else if (pmask_[p] >= 1 && mag > 1e-12)
+    bool const shared = static_cast<size_t>(p) < ptype.size() &&
+        ptype[static_cast<size_t>(p)] != Entity::INTERNAL;
+    if (pmask_[p] < 0) {
+      if (!(partial && shared) && !(std::abs(mag - 1.0) <= 1e-12))
+        bad() << "point " << p << " (mask " << pmask_[p]
+              << ") has |point_norm| " << mag << '\n';
+    } else if (pmask_[p] >= 1 && !(mag <= 1e-12))
       bad() << "interior point " << p << " has a nonzero point_norm "
             << point_norm[p] << '\n';
   }

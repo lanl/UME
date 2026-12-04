@@ -152,17 +152,18 @@ int main(int argc, char *argv[]) {
       }
       return std::string_view{argv[++i]};
     };
-    auto choice = [&](std::string_view value, char const *what,
-                      std::initializer_list<std::pair<char const *, int>> opts) {
-      for (auto const &[name, v] : opts)
-        if (value == name)
-          return v;
-      std::cerr << "ume_partition: " << what << " must be one of";
-      for (auto const &[name, v] : opts)
-        std::cerr << ' ' << name;
-      std::cerr << '\n';
-      std::exit(2);
-    };
+    auto choice =
+        [&](std::string_view value, char const *what,
+            std::initializer_list<std::pair<char const *, int>> opts) {
+          for (auto const &[name, v] : opts)
+            if (value == name)
+              return v;
+          std::cerr << "ume_partition: " << what << " must be one of";
+          for (auto const &[name, v] : opts)
+            std::cerr << ' ' << name;
+          std::cerr << '\n';
+          std::exit(2);
+        };
 
     if (arg == "-h" || arg == "--help") {
       usage(std::cout);
@@ -294,6 +295,12 @@ int main(int argc, char *argv[]) {
         return 3;
       }
       mesh.read(is);
+      if (!is) {
+        std::cerr << "ume_partition: cannot read a mesh from \"" << infile
+                  << "\"\n";
+        Ume::finalize();
+        return 3;
+      }
     }
     std::cout << "Read \"" << infile << "\"\n";
     mesh.print_stats(std::cout);

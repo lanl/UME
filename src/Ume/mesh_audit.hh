@@ -17,7 +17,7 @@
   Checks that depend on the intended geometry (analytic volumes, expected
   normals) belong to the generator instead.
 
-  Two caveats apply to a mesh that came out of a decomposition:
+  Three caveats apply to a mesh that came out of a decomposition:
 
   - The audit sees one partition.  Ghost entities (mask 0) carry no local
     connectivity, so checks that would have to follow a map into a neighboring
@@ -26,6 +26,10 @@
     `m:s>s2` partners traverse their shared edge, the direction of the `m:s>s3`
     ring around a face -- the audit infers the convention this mesh uses from
     the majority of its sides and reports the ones that disagree.
+  - A point on a cut gets its normal summed across the ranks that share it.
+    Under a Transport that makes no exchanges (`does_exchanges()` is false)
+    that sum is incomplete, so the unit-normal check skips shared boundary
+    points.
 */
 
 #ifndef UME_MESH_AUDIT_HH
