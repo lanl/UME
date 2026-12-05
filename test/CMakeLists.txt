@@ -647,15 +647,18 @@ set_tests_properties(ume_serial_truncated_mesh ume_serial_intact_mesh
   TIMEOUT 90)
 # A file that is not a mesh at all: its text read as a length asks for more
 # memory than there is, and the exception has to end in a message and exit 1.
+# AddressSanitizer aborts on that allocation instead of throwing.
 set(_not_a_mesh ${CMAKE_CURRENT_SOURCE_DIR}/txt2bin_point_mesh.txt)
-add_test(NAME ume_serial_not_a_mesh
-  COMMAND ${CMAKE_COMMAND}
-    -DPROGRAM=$<TARGET_FILE:ume_serial>
-    -DARGS=${_not_a_mesh}
-    -DSTATUS=1
-    "-DEXPECT=ume_serial: "
-    ${_exit_status_check})
-set_tests_properties(ume_serial_not_a_mesh PROPERTIES TIMEOUT 90)
+if(NOT UME_SANITIZE)
+  add_test(NAME ume_serial_not_a_mesh
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_serial>
+      -DARGS=${_not_a_mesh}
+      -DSTATUS=1
+      "-DEXPECT=ume_serial: "
+      ${_exit_status_check})
+  set_tests_properties(ume_serial_not_a_mesh PROPERTIES TIMEOUT 90)
+endif()
 
 # txt2bin driver tests
 
@@ -910,15 +913,18 @@ if(TARGET ume_mpi)
 
   # ume_serial_not_a_mesh's file, which has to take the job down through
   # abort() as an unreadable partition does.
-  configure_file(${_not_a_mesh} ${_zone_mask_dir}/not-a-mesh.00000.ume COPYONLY)
-  add_test(NAME ume_mpi_not_a_mesh
-    COMMAND ${CMAKE_COMMAND}
-      -DARGS=not-a-mesh
-      -DSTATUS=failure
-      "-DEXPECT=Unable to read a mesh from file \"not-a-mesh\\.00000\\.ume\".*Transport::abort: this rank could not read its mesh file"
-      ${_ume_mpi_check}
-    WORKING_DIRECTORY ${_zone_mask_dir})
-  set_tests_properties(ume_mpi_not_a_mesh PROPERTIES TIMEOUT 90)
+  if(NOT UME_SANITIZE)
+    configure_file(
+      ${_not_a_mesh} ${_zone_mask_dir}/not-a-mesh.00000.ume COPYONLY)
+    add_test(NAME ume_mpi_not_a_mesh
+      COMMAND ${CMAKE_COMMAND}
+        -DARGS=not-a-mesh
+        -DSTATUS=failure
+        "-DEXPECT=Unable to read a mesh from file \"not-a-mesh\\.00000\\.ume\".*Transport::abort: this rank could not read its mesh file"
+        ${_ume_mpi_check}
+      WORKING_DIRECTORY ${_zone_mask_dir})
+    set_tests_properties(ume_mpi_not_a_mesh PROPERTIES TIMEOUT 90)
+  endif()
 endif()
 
 # Multi-rank tests
