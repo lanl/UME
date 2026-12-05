@@ -895,7 +895,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
         Catch::Matchers::ContainsSubstring("fcoord will divide by zero"));
   }
 
-  SECTION("a live entity in the ghost index range") {
+  SECTION("a ghost mask below local_size") {
     mesh.zones.mask[0] = 0;
     SOA_Idx::Audit_Options mask_opts;
     mask_opts.topology = false;

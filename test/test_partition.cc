@@ -2125,6 +2125,27 @@ TEST_CASE("audit: a shared boundary point is not held to part of its normal",
   CHECK(without_a_normal > 0);
 }
 
+TEST_CASE("audit: a live mask at or above local_size", "[partition]") {
+  Mesh mesh;
+  Part::Decomposition const d =
+      decompose(mesh, Case{mixed_spec(), "slab-x", 3});
+  auto const parts = extract_all(mesh, d);
+  Mesh &part = *parts.front();
+  int const first_ghost = part.zones.local_size();
+  REQUIRE(first_ghost < part.zones.size());
+  part.zones.mask[static_cast<std::size_t>(first_ghost)] = 1;
+
+  SOA_Idx::Audit_Options mask_opts;
+  mask_opts.topology = false;
+  mask_opts.geometry = false;
+  mask_opts.derived = false;
+  std::ostringstream report;
+  auto const res = SOA_Idx::audit(part, report, mask_opts);
+  INFO(report.str());
+  CHECK_FALSE(res.ok());
+  CHECK_THAT(report.str(), Catch::Matchers::ContainsSubstring("but has mask"));
+}
+
 /* The reference datasets differ from Decompose's output in two ways: feeding
    a ghost does not make an entity a SOURCE there, and the shared points, edges
    and faces get copy records of their own alongside the ghosts'.  Rewriting a
