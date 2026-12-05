@@ -1,35 +1,34 @@
 # Brick mesh generation
 
-`Ume::Brick` builds a `SOA_Idx::Mesh` — UME's structure-of-arrays (SoA) mesh
-representation, indexed by entity number — in memory from a handful of
-parameters: a structured `nx * ny * nz` lattice of cells, where each cell is
-either a single hexahedral zone or six tetrahedra.  The mixture and the spatial
-arrangement of the two cell types are both controllable, so the generator
-produces anything from a pure hexahedral ("hex") brick, through a hex-dominated
-mesh with tetrahedral ("tet") inclusions, to a pure tet mesh.
+`Ume::Brick` builds a `SOA_Idx::Mesh`, UME's structure-of-arrays (SoA) mesh
+representation indexed by entity number, in memory from a handful of
+parameters.  The mesh is a structured `nx * ny * nz` lattice of cells, where
+each cell is either a single hexahedral zone or six tetrahedra.  The mixture
+and the spatial arrangement of the two cell types are both controllable, so the
+generator produces anything from a pure hexahedral ("hex") brick, through a
+hex-dominated mesh with tetrahedral ("tet") inclusions, to a pure tet mesh.
 
-It exists because the library's operators need meshes to run on: meshes with a
-physical boundary, with a topology that is not a uniform hex grid, and with
-geometry that is known analytically so results can be checked rather than
-merely compared against themselves.
+The library's operators need meshes to run on that have a physical boundary, a
+topology other than a uniform hex grid, and geometry that is known
+analytically, so that a result can be checked against the exact answer.
 
 Source: `src/Ume/Brick_Mesh.{hh,cc}` (library), `src/gen_brick.cc` (the
 command-line interface, or CLI), `src/Ume/mesh_audit.{hh,cc}` (mesh-independent
 consistency checks), `test/test_brick.cc` (tests).
 
 The generator supplies only topology, `pcoord`, masks and communication
-structure.  All geometry — `side_vol`, `side_surf`, `corner_vol`,
+structure.  All geometry (`side_vol`, `side_surf`, `corner_vol`,
 `corner_csurf`, `zcoord`, `fcoord`, `ecoord`, `point_norm`, and every inverted
-map — is derived lazily by the `VAR_*::init_()` methods in the Datastore (see
-`doc/datastore.md`), so the mesh a test gets is built by exactly the code paths
-a mesh read from a file would use.
+map) is derived lazily by the `VAR_*::init_()` methods in the Datastore (see
+`doc/datastore.md`), so a generated mesh goes through the same code paths as a
+mesh read from a file.
 
 ## 1. Vocabulary and notation
 
 UME (Unstructured Mesh Explorations) decomposes a mesh into seven kinds of
-entity.  The first four are the usual ones; the last three are *subzonal* —
-they subdivide a zone, and they are what the library's operators actually
-integrate over.
+entity.  The first four are the usual ones.  The last three are *subzonal*:
+they subdivide a zone, and they are what the library's operators integrate
+over.
 
 | entity | what it is |
 |---|---|
@@ -48,24 +47,29 @@ and in the support-operator literature; see [Burton 1994],
 [Caramana et al. 1998] and [Shashkov 1996] for the formulation the library's
 operators follow.
 
-Two naming conventions run through the whole document:
+Two naming conventions are used throughout.
 
-- **Connectivity maps** are named `m:a>b`, read "the map from `a` to `b`",
-  with entities abbreviated by first letter — `p` point, `e` edge, `f` face,
-  `z` zone, `c` corner, `s` side, `a` iota.  A numeric suffix distinguishes
-  several targets of the same kind: `m:e>p1` and `m:e>p2` are an edge's two
-  endpoints.  Maps live in the Datastore under exactly these names.
-- **Masks** are named `<entity-letter>mask` — `pmask`, `emask`, `fmask`,
-  `zmask`, `cmask`, `smask` — and classify each entity as interior, on the
-  physical boundary, or a *ghost*: a read-only local copy of an entity owned
-  by another Message Passing Interface (MPI) rank.  §5 gives the values this
-  generator assigns.
+Connectivity maps are named `m:a>b`, read "the map from `a` to `b`", with
+entities abbreviated by first letter: `p` point, `e` edge, `f` face, `z` zone,
+`c` corner, `s` side, `a` iota.  A numeric suffix distinguishes several targets
+of the same kind: `m:e>p1` and `m:e>p2` are an edge's two endpoints.  Maps live
+in the Datastore under these names.
 
-Finally, the gradient operators referred to below are `gradzatp` (gradient of
-a zone-centered field evaluated **at p**oints, by contour integration around
+Masks are named `<entity-letter>mask` (`pmask`, `emask`, `fmask`, `zmask`,
+`cmask`, `smask`) and classify each entity as interior, on the physical
+boundary, or a *ghost*, which is a read-only local copy of an entity owned by
+another Message Passing Interface (MPI) rank.  §5 gives the values this
+generator assigns.
+
+The gradient operators referred to below are `gradzatp` (gradient of a
+zone-centered field evaluated **at p**oints, by contour integration around
 each point's control volume) and `gradzatz` (**at z**one centers, from
 volume-weighted point gradients).  Each has an `_invert` variant that gathers
-through inverted connectivity instead of scattering, which matters in §9.
+through inverted connectivity instead of scattering; §9 compares the two.
+`gradient.hh` declares `gradzatp` but `gradient.cc` does not define it: its
+computation is the point stage of `gradzatz`, and the standalone form is
+`gradzatp_invert`.  This document uses `gradzatp` as the name of that
+computation, as the audit's messages do.
 
 ## 2. Using it
 
@@ -79,24 +83,35 @@ gen_brick [options] <nx> <ny> <nz> <output.ume>
   --basis cells      F is the fraction of lattice cells
   --clustering L     Arrangement of the tet cells, 0 = uniform random
                      scatter, 1 = a single face-connected component [0]
-  --seed N           Seed for the cell selection [fixed default]
+  --seed N           Seed for the cell selection [deterministic default]
   --spacing DX DY DZ Cell size [1 1 1]
   --origin X Y Z     Coordinates of the lattice origin [0 0 0]
   --phantom-sides    Use the alternative boundary representation (see §6)
   --validate         Check the mesh invariants before writing
   --no-write         Skip the output file; with --validate, a pure check run
+  -h, --help         Print the usage message
 ```
 
 The driver writes a binary `.ume` file and then reads it back and compares with
 `Mesh::operator==`, so a successful exit also certifies the round trip.
+Arguments that start with `--kokkos-` are passed through to
+`Ume::initialize()`.
 
-From C++, skipping files entirely:
+| exit status | meaning |
+|---|---|
+| 0 | success |
+| 1 | `--validate` found a problem, or an unexpected error |
+| 2 | the command line or the requested brick was rejected |
+| 3 | the output file cannot be opened |
+| 4 | the file read back differs from the mesh written |
+
+From C++, with no file involved:
 
 ```c++
 #include "Ume/Brick_Mesh.hh"
 
 Ume::SOA_Idx::Mesh mesh;
-Ume::Brick::attach_serial_transport(mesh);   // derived vars call scatter()
+Ume::attach_serial_transport(mesh);   // derived vars call scatter()
 
 Ume::Brick::Spec spec;
 spec.nx = spec.ny = spec.nz = 4;
@@ -109,19 +124,21 @@ Ume::Brick::Stats const stats = Ume::Brick::build(spec, mesh);
 `Spec` also carries `dx/dy/dz`, `x0/y0/z0`, `basis`, `seed` and `boundary`.
 `Stats` reports the cell, zone, point, edge, face, corner and side counts, how
 many hex faces had to be split, and how many face-connected components the
-tetrahedral cells actually formed.
+tetrahedral cells formed.
 
 Cell selection is a separate, deterministic step, so a test that needs an exact
-pattern can bypass the parameters entirely:
+pattern can pass the cell types directly, and `tet_fraction`, `basis`,
+`clustering` and `seed` are then not consulted:
 
 ```c++
-std::vector<Ume::Brick::Cell_Type> cells(spec.num_cells(), Cell_Type::HEX);
+std::vector<Ume::Brick::Cell_Type> cells(
+    spec.num_cells(), Ume::Brick::Cell_Type::HEX);
 cells[13] = Ume::Brick::Cell_Type::TET;
 Ume::Brick::build(spec, cells, mesh);
 ```
 
 `attach_serial_transport` installs a process-local no-op `Transport`.  A mesh
-without one crashes the moment a derived variable calls `scatter()`.
+without one crashes when a derived variable first calls `scatter()`.
 
 ## 3. The two mixture controls
 
@@ -134,24 +151,24 @@ tets" is ambiguous, and `basis` selects the denominator:
 | `basis` | `tet_fraction` means | conversion to a cell fraction |
 |---|---|---|
 | `ZONES` (default) | fraction of resulting zones | `f_cell = t / (6 - 5t)` |
-| `CELLS` | fraction of lattice cells | — |
+| `CELLS` | fraction of lattice cells | none needed |
 
 The conversion follows from counting: if a fraction `c` of `N` cells is
 subdivided, the mesh has `N(1 + 5c)` zones of which `6cN` are tetrahedral, so
 `t = 6c / (1 + 5c)`, which inverts to the entry above.
 
 The cell target is met exactly.  The zone fraction is therefore quantized in
-steps of one cell — five zones — so a requested zone fraction of 0.5 on a
-4×4×4 brick lands at 0.4954.  Both numbers are reported.
+steps of one cell, which is five zones, so a requested zone fraction of 0.5 on
+a 4×4×4 brick lands at 0.4954.  Both numbers are reported.
 
 ### `clustering`
 
 `T` tetrahedral cells are grown from `K = round(T^(1 - clustering))` random
 seeds by Eden-style growth [Eden 1961]: repeatedly take a uniformly random cell
 from the frontier of the marked set and mark it, using 6-connectivity (the six
-face neighbors of a lattice cell).  Because the frontier is sampled uniformly
-rather than in order, the marked set stays compact and roughly isotropic
-instead of growing along a preferred axis.
+face neighbors of a lattice cell).  Because the frontier is sampled uniformly,
+the marked set stays compact and roughly isotropic; taking the frontier in
+order would grow it along a preferred axis.
 
 | `clustering` | `K` | result |
 |---|---|---|
@@ -160,45 +177,43 @@ instead of growing along a preferred axis.
 | 1.0 | 1 | a single face-connected component |
 
 Seeds that collide during growth merge, so the realized component count is at
-most `K`.  `Stats::tet_clusters` reports the true count, computed with a
-disjoint-set (union-find) forest over the selected cells [Tarjan 1975], using
-path halving in `find` [Tarjan and van Leeuwen 1984], rather than the number
-requested.
+most `K`.  `Stats::tet_clusters` reports the realized count, not `K`.  It is
+computed with a disjoint-set (union-find) forest over the selected cells
+[Tarjan 1975], using path halving in `find` [Tarjan and van Leeuwen 1984].
 
-Selection is fully determined by `seed`, so a given `Spec` always produces the
-same mesh — on any platform, not merely on the one that generated it.  That
-portability is why `src/Ume/random.hh` fixes the algorithms rather than calling
-the standard library: it draws from SplitMix64 [Steele et al. 2014] and shuffles
-with an explicit Fisher–Yates loop [Durstenfeld 1964; Knuth 1997, Algorithm
-3.4.2P].  Neither `std::shuffle` nor `std::uniform_int_distribution` has a
-specified algorithm, so the same seed gives different meshes under libstdc++
-and libc++.
+Selection is fully determined by `seed`, so a given `Spec` produces the same
+mesh on every platform.  For that reason `src/Ume/random.hh` implements its own
+algorithms: it draws from SplitMix64 [Steele et al. 2014] and shuffles with an
+explicit Fisher-Yates loop [Durstenfeld 1964; Knuth 1997, Algorithm 3.4.2P].
+Neither `std::shuffle` nor `std::uniform_int_distribution` has a specified
+algorithm, so with them the same seed would give different meshes under
+libstdc++ and libc++.
 
 ## 4. Why hex and tet cells can be mixed
 
 Zones in this representation are general polyhedra: a zone is defined by its
-corners and sides, not by a fixed vertex count.  A side is the tetrahedron
+corners and sides and has no fixed vertex count.  A side is the tetrahedron
 `(zone center, face center, p1, p2)`, and a zone's volume is exactly the sum of
 its side volumes for any set of planar faces.
 
 The constraint is conformity.  A subdivided cell presents two triangles on each
-of its six cell faces, so a hex neighbor has to present the same two triangles
-— its quadrilateral face must be split.  That is legal (the hex zone becomes a
-7- to 12-faced polyhedron of unchanged volume), and it is consistent because of
-a property of the Kuhn subdivision — the decomposition of the unit cube into
-the six tetrahedra `x_p0 >= x_p1 >= x_p2`, one per permutation `p` of the three
-axes, so that tetrahedron `p` has vertices `{(0,0,0), e_p0, e_p0 + e_p1,
+of its six cell faces, so a hex neighbor has to present the same two triangles:
+its quadrilateral face must be split.  That is legal, since the hex zone
+becomes a 7- to 12-faced polyhedron of unchanged volume.  It is consistent
+because of a property of the Kuhn subdivision, which decomposes the unit cube
+into the six tetrahedra `x_p0 >= x_p1 >= x_p2`, one per permutation `p` of the
+three axes, so that tetrahedron `p` has vertices `{(0,0,0), e_p0, e_p0 + e_p1,
 (1,1,1)}` [Kuhn 1960; Freudenthal 1942; Bey 2000]:
 
 > Every Kuhn tetrahedron of a cell contains the body diagonal
 > `(0,0,0)-(1,1,1)`.  The triangulation this induces on a cell face is
 > therefore always the diagonal between local coordinates `(0,0)` and `(1,1)`
-> of the two in-face axes taken in ascending order — the same for every cell,
-> every face and every orientation.
+> of the two in-face axes taken in ascending order, and it is the same for
+> every cell, every face and every orientation.
 
-So the rule is purely local: **a cell face is split if and only if either cell
-it bounds is subdivided**, and the two sides of a shared face always choose the
-same diagonal.  Faces are registered globally by their sorted point set, which
+So the rule is local: a cell face is split if and only if either cell it bounds
+is subdivided, and the two sides of a shared face always choose the same
+diagonal.  Faces are registered globally by their sorted point set, which
 matches the two sides up regardless of how each zone orients its ring.
 
 Per-cell inventory:
@@ -220,11 +235,11 @@ Per-cell inventory:
 ```
 
 where `zc` is the zone centroid and `fc` the face centroid.  This is positive
-when a face ring is traversed counterclockwise *as seen from inside the zone* —
-equivalently, when the ring's right-hand-rule normal points at the zone center.
-Rather than deriving this per cell type, the builder orients every ring at
-runtime against the zone centroid, and validation asserts `side_vol > 0` on
-every real side.
+when a face ring is traversed counterclockwise *as seen from inside the zone*,
+or equivalently when the ring's right-hand-rule normal points at the zone
+center.  The builder orients every ring at runtime against the zone centroid,
+whatever the cell type, and validation asserts `side_vol > 0` on every real
+side.
 
 `m:s>c1` and `m:s>c2` are the corners at `p1` and `p2` respectively.
 `corner_csurf` adds `side_surf` to `c1` and subtracts it from `c2`, and
@@ -240,10 +255,10 @@ every real side.
 
 `s3`, `s4` and `s5` are written to the file and renumbered, but are not read by
 any calculation.  The -1 on a phantom side's `m:s>s5` is the convention of the
-meshes UME was written for, the same sentinel `m:f>z2` uses for a face with
-nothing behind it, and it is the only spelling of "no partner" carried forward:
-an earlier version of this generator pointed such a side back at itself, and
-`mesh_audit` now rejects that.  A side is never its own `s5`.
+meshes UME was written for, and the same sentinel `m:f>z2` uses for a face with
+nothing behind it.  It is the only accepted spelling of "no partner":
+`mesh_audit` rejects a side that is its own `s5`, which is how an earlier
+version of this generator marked such a side.
 
 ### Masks
 
@@ -271,44 +286,46 @@ degenerate zone outside the mesh:
 | its corners | -1 | one per face point; carry no volume |
 | its sides | -1 | one per face edge; `m:s>s2` is the paired real side |
 
-Two consumers in the library make this the natural reading:
+Two consumers in the library imply this representation:
 
 1. `VAR_side_surf` handles `smask < 0` with a separate formula because "there
    isn't really a zx here".  If a phantom side's `m:s>z` named the adjacent
-   real zone there would be a perfectly good `zcoord` to use.  The special case
-   only makes sense if the side's zone is degenerate — which is exactly what a
-   zone whose corners are the coplanar points of one face gives you, and it is
-   also why the formula cannot use it.
+   real zone, there would be a usable `zcoord`.  The special case makes sense
+   only if the side's zone is degenerate.  A zone whose corners are the
+   coplanar points of one face is degenerate in that way, which is also why
+   the formula cannot use its `zcoord`.
 2. `VAR_zcoord` averages the points of every corner with `cmask != 0`.  Adding
    phantom corners to the *real* zone would count the points on its boundary
    face twice and shift its centroid.  Putting them in a separate zone leaves
    real centroids exact.
 
-Phantom sides are required, not optional: `VAR_point_norm` accumulates
-boundary point normals by iterating sides with `smask == -1` and following
-`m:s>s2` to the corresponding real side.  Without them every boundary point
-normalizes a zero vector.
+Phantom sides are required: `VAR_point_norm` accumulates boundary point normals
+by iterating sides with `smask == -1` and following `m:s>s2` to the
+corresponding real side.  Without them every boundary point normalizes a zero
+vector.
 
 `Boundary_Style::PHANTOM_SIDES_ONLY` is the alternative: no extra zones or
 corners, with phantom sides pointing back at the adjacent real zone and its
 corners.  It validates too, and produces a mesh with no `mask < 0` zones or
-corners at all.  Keeping both makes it possible to reproduce whichever
-convention a given input file uses.
+corners.  Keeping both makes it possible to reproduce whichever convention a
+given input file uses.
 
-One constraint rules out a third, tempting convention — masking a corner as a
-boundary corner whenever its point lies on the boundary.  `gradzatp`
-accumulates `point_volume` only over `cmask >= 1` corners and then divides
-every `pmask != 0` point by it.  Since every corner at a boundary point would
-be excluded, that convention makes `point_volume` zero and the gradient `0/0`
-at every boundary point.  The audit checks for this directly.
+A third convention, masking a corner as a boundary corner whenever its point
+lies on the boundary, does not work.  `gradzatp` accumulates `point_volume`
+only over `cmask >= 1` corners and then divides every `pmask != 0` point by it.
+Under that convention every corner at a boundary point is excluded, so
+`point_volume` is zero and the gradient is `0/0` at every boundary point.  The
+audit checks for this.
 
 ## 7. Validation
 
-Checks are split by what they have to know.
+There are two sets of checks, split by what they need to know about the mesh.
 
-**`Ume::SOA_Idx::audit`** (`src/Ume/mesh_audit.hh`) holds for any mesh the
-library will compute on, whatever produced it, so it can be pointed at a mesh
-read from a file as easily as at a generated brick:
+### `Ume::SOA_Idx::audit`
+
+`Ume::SOA_Idx::audit` (`src/Ume/mesh_audit.hh`) holds for any mesh the library
+will compute on, whatever produced it, so it can be run on a mesh read from a
+file as well as on a generated brick:
 
 ```c++
 Ume::SOA_Idx::Audit_Options opts;
@@ -324,11 +341,13 @@ check prints.  Together they cover every map the mesh carries: the stored ones
 derives from them (`m:c>s`, `m:z>c`, `m:z>p`, `m:z>pz`, `m:p>zs`, `m:p>rc`),
 the masks they are read with, and the parallel bookkeeping in each `Entity`.
 
-**Topology** — every map entry in range, including the two stronger conditions
-the lazy derivations need: `VAR_zcoord` and `VAR_fcoord` accumulate into
-arrays of *local* zones and faces without bounds checking, and the ragged-map
-derivations index with `std::vector::at`, which throws rather than ignores a
-negative index at a ghost.  Then the relations between the maps:
+#### Topology
+
+Every map entry is in range.  Two stronger conditions that the lazy derivations
+need are included: `VAR_zcoord` and `VAR_fcoord` accumulate into arrays of
+*local* zones and faces without bounds checking, and the ragged-map derivations
+index with `std::vector::at`, which throws on a negative index at a ghost.  The
+relations between the maps are checked next:
 
 | what | invariant |
 |---|---|
@@ -341,8 +360,9 @@ negative index at a ghost.  Then the relations between the maps:
 | `m:c>p`, `m:c>z` | no two corners of a zone at the same point; a real zone has at least four corners on at least four faces; a ghost corner's zone is out of range or itself a ghost, never real |
 | `m:a>*` | each iota copies the zone, face and edge of its `m:a>s`, sits at one of that side's two endpoints, and shares the side with at most one other iota, at the other endpoint |
 
-**Masks** — the mask groups have to agree with each other and with the index
-ranges:
+#### Masks
+
+The mask groups have to agree with each other and with the index ranges:
 
 - every `cmask >= 1` corner belongs to a `zmask >= 1` zone, and every
   `smask > 0` side likewise;
@@ -357,14 +377,18 @@ real point owns a `cmask >= 1` corner (`gradzatp`'s `point_volume`), every
 non-ghost zone owns a non-ghost corner (`zcoord`), and every non-ghost face
 owns a non-ghost side (`fcoord`).
 
-**Derived** — each derived map against the definition its `VAR_*::init_()`
-uses: `m:c>s` inverts `m:s>c1`/`c2`, `m:z>c` inverts `m:c>z`, `m:z>p` and
-`m:p>zs` are the two readings of `(m:c>p, m:c>z)`, `m:p>rc` keeps the
-`cmask >= 1` corners at each point, and `m:z>pz` is the set of zones sharing a
-point with a zone.  These are cached on first use, so this is also what catches
-a derived map that was built before a map it came from changed.
+#### Derived
 
-**Geometry** — the checks run from the local to the global:
+Each derived map is checked against the definition its `VAR_*::init_()` uses:
+`m:c>s` inverts `m:s>c1`/`c2`, `m:z>c` inverts `m:c>z`, `m:z>p` and `m:p>zs`
+are the two readings of `(m:c>p, m:c>z)`, `m:p>rc` keeps the `cmask >= 1`
+corners at each point, and `m:z>pz` is the set of zones sharing a point with a
+zone.  These maps are cached on first use, so this group also catches a derived
+map that was built before one of its source maps changed.
+
+#### Geometry
+
+The checks run from the local to the global:
 
 - coordinates are finite and no edge has zero length;
 - every real `side_vol > 0` and every real `corner_vol > 0`;
@@ -379,13 +403,18 @@ a derived map that was built before a map it came from changed.
 Per-zone quantities are accumulated through `m:c>z` rather than `m:z>c`, so the
 geometry checks do not depend on how the zone-to-corner map is filtered.
 
-**Parallel** — the `Entity` communication records: matching array lengths, comm
-types in range and `GHOST` above `local_size()`, copy records naming a local
-index and a rank other than this one, and neighbor lists whose elements are
-local indices.  Only one partition is present, so this is what can be checked
-without the others.
+#### Parallel
 
-**Census** (opt-in) — entity counts by mask category, the number of entities
+This group checks the `Entity` communication records: matching array lengths,
+comm types in range and `GHOST` above `local_size()`, copy records naming a
+local index and another rank (or this rank, when the entity is itself a
+`SOURCE`, as the reference files record it), and neighbor lists whose elements
+are local indices.  Only one partition is present, so this is what can be
+checked without the others.
+
+#### Census (opt-in)
+
+The census prints entity counts by mask category, the number of entities
 nothing references, the corner counts of the real zones, and two summary
 lines:
 
@@ -402,65 +431,78 @@ including or excluding them changes any volume-weighted zone quantity.  On a
 generated brick both are zero: boundary corners are fed only by phantom sides,
 and `corner_vol` accumulates only from sides with `smask > 0`.
 
-**`Ume::Brick::validate`** runs the audit and adds what only the generator
-knows: every real zone's `corner_vol` sums to `dx*dy*dz` (8 corners) or
-`dx*dy*dz/6` (4 corners); the mesh total is the brick volume; `point_norm` is
-exactly the outward axis normal in the interior of a brick face; `pmask` agrees
-with the lattice.
+### `Ume::Brick::validate`
 
-Two things are worth knowing when the audit is pointed at a partition of a
-decomposed mesh rather than at a whole one.  First, it sees only that
-partition: ghost entities carry no local connectivity, so a check that would
-have to follow a map into a neighboring partition skips them.  Second, where
-the file format does not fix a convention — the direction in which `m:s>s2`
-partners traverse their shared edge, the direction of the `m:s>s3` ring around
-a face — the audit takes the convention from the majority of the mesh's own
-sides and reports the ones that disagree, rather than imposing the
-generator's.
+`Ume::Brick::validate` runs the audit and adds what only the generator knows:
+every real zone's `corner_vol` sums to `dx*dy*dz` (8 corners) or `dx*dy*dz/6`
+(4 corners); the mesh total is the brick volume; `point_norm` is the outward
+axis normal, to 1e-12, in the interior of a brick face; `pmask` agrees with
+the lattice.
 
-The audit is tested in both directions.  `[audit]` in `test/test_brick.cc`
-checks that generated meshes come out clean, with and without iotas, and that
-a broken `s2` link, a mis-pointed `c1`, an out-of-range `m:s>z`, a side whose
-points are not those of its edge, a face ring that does not close, a
-self-referential `s5`, a face that disowns the zone of its sides, an iota that
-disagrees with its side, a stale `m:z>c`, a point stripped of its real
-corners, a face left with no live side, a live entity in the ghost index range
-and a copy record naming its own rank are each caught with the expected
-message.  A map that would index out of bounds is expected to *disable* the
-`derived` and `geometry` groups, which would otherwise run into undefined
-behavior; the report says which groups it skipped and why.
+### Auditing one partition
 
-`ume_serial --audit <file>+` runs the audit on a stored mesh and exits nonzero
-if anything fails.  It works under `UME_SERIAL`, which is the configuration in
-which the audit's own accumulations are deterministic.
+Three caveats apply when the audit runs on one partition of a decomposed mesh.
+It sees only that partition: ghost entities carry no local connectivity, so a
+check that would have to follow a map into a neighboring partition skips them.
+Where the file format does not fix a convention (the direction in which
+`m:s>s2` partners traverse their shared edge, or the direction of the `m:s>s3`
+ring around a face), the audit takes the convention from the majority of the
+mesh's own sides and reports the sides that disagree; it does not impose the
+generator's.  And `point_norm` at a point on a cut is summed across the ranks
+that share the point, so under a `Transport` that makes no exchanges, such as
+the serial one, the unit-vector check skips shared boundary points.
+
+### How the audit is tested
+
+The `[audit]` tests in `test/test_brick.cc` are four test cases, named here as
+the file names them:
+
+- "a generated brick is clean" audits a sweep of generated meshes.
+- "the iota maps are checked" passes a consistent set of iotas and catches
+  two inconsistent ones.
+- "corruption is detected" breaks one thing per section (a map entry, a ring,
+  a mask, a derived map, a communication record) and expects the audit to
+  fail with the message of the check concerned.
+- "the reference meshes' conventions are accepted" covers the -1 on a phantom
+  side's `m:s>s5` and a shared entity that records its own rank as its
+  source.  Each section has a negative control.
+
+A map that would index out of bounds is expected to *disable* the `derived`
+and `geometry` groups, which would otherwise run into undefined behavior; the
+report says which groups it skipped and why.
+
+`ume_serial --audit <file>+` runs the audit on each stored mesh and exits
+nonzero if anything fails.  Given every rank of a partitioned set, it also
+runs the cross-rank check of `doc/partitioning.md` §7.  It works under
+`UME_SERIAL`, which is the configuration in which the audit's own
+accumulations are deterministic.
 
 ## 8. Gradient accuracy on a mixed mesh
 
 The corner gradient reproduces a linear field `phi = a.x` exactly on a uniform
-lattice of one cell type, but *not* at a hex/tet interface — the error is about
-4% of `|a|` at the interface points of a 4×4×4 mix, and it does not shrink
-under refinement.
+lattice of one cell type, but not at a hex/tet interface.  There the error is
+about 4% of `|a|` at the interface points of a 4×4×4 mix, and it does not
+shrink under refinement.
 
-This is a property of the discretization rather than of the mesh.  The scheme
-replaces `phi(x)` on each median facet — each face of the median mesh of §1 —
-with `phi` at the zone center.  Per zone those errors cancel exactly, because
-each side contributes `+surf` to `c1` and `-surf` to `c2` with the same
-`phi_z`.  Per *point* they cancel only when the stencil around the point is
-symmetric enough, which a uniform lattice is and an interface is not.  This
-first-order consistency condition on the point control volume is the same one
-discussed in [Caramana et al. 1998] and [Shashkov 1996].
+The error comes from the discretization, not from a defect in the generated
+mesh.  The scheme replaces `phi(x)` on each median facet (each face of the
+median mesh of §1) with `phi` at the zone center.  Per zone those errors cancel
+exactly, because each side contributes `+surf` to `c1` and `-surf` to `c2` with
+the same `phi_z`.  Per *point* they cancel only when the stencil around the
+point is symmetric enough, which a uniform lattice is and an interface is not.
+This first-order consistency condition on the point control volume is the same
+one discussed in [Caramana et al. 1998] and [Shashkov 1996].
 
 Accordingly the linear-field test requires exactness only at points whose
-surrounding cells are all of the same type — which is every interior point of a
-pure hex or pure tet brick, plus the uniform regions of a mixed one.  A mixed
-brick is a good test of topological generality; it is not a good convergence
-study.
+surrounding cells are all of the same type: every interior point of a pure hex
+or pure tet brick, and the uniform regions of a mixed one.  A mixed brick tests
+topological generality well and is a poor convergence study.
 
 ## 9. Build coverage
 
-The generator itself uses no Kokkos [Trott et al. 2022] — the performance
-portability layer UME's operators are written against — so it is plain C++ and
-backend agnostic.  The tests reach Kokkos only through the library's derived
+The generator uses no Kokkos [Trott et al. 2022], the performance portability
+layer UME's operators are written against, so it is plain C++ and independent
+of the backend.  The tests reach Kokkos only through the library's derived
 variables and the gradient operators, so the one build-dependent thing in
 `test_brick.cc` is a tolerance:
 
@@ -472,13 +514,13 @@ constexpr double GRAD_TOL = 1e-12; // Kokkos::atomic_add ordering is not stable
 #endif
 ```
 
-`gradzatz` accumulates with `atomic_add` on every non-`UME_SERIAL` backend —
-host OpenMP (Open Multi-Processing) included, not only graphics processing
-units (GPUs) — while `gradzatz_invert` is host-only and ordered.  Since
-floating-point addition is not associative [Goldberg 1991], a run-to-run change
-in the order in which contributions land changes the last bits of the sum, so
-an exact comparison between the two is only justified under `UME_SERIAL`.  Both
-configurations are exercised:
+`gradzatz` accumulates with `atomic_add` on every non-`UME_SERIAL` backend,
+which includes host OpenMP (Open Multi-Processing) as well as graphics
+processing units (GPUs), while `gradzatz_invert` is host-only and ordered.
+Floating-point addition is not associative [Goldberg 1991], so a run-to-run
+change in the order in which contributions land changes the last bits of the
+sum, and an exact comparison between the two is justified only under
+`UME_SERIAL`.  Both configurations are exercised:
 
 | build | brick tests | push vs. pull gradient |
 |---|---|---|
@@ -494,12 +536,13 @@ library itself fails to compile in `mem_exec_spaces.hh`.
 
 ## 10. Limitations
 
-No MPI decomposition.  Every entity is emitted as `INTERNAL` with no ghosts,
-neighbor lists are empty, and `Spec` has no partitioning fields, so a generated
-mesh is a single-rank mesh.  Splitting one across ranks is a separate step:
-`ume_partition` takes any serial `.ume` and writes the per-rank files, with the
-ghost layers, `cpy_idx`/`src_pe`/`src_idx` and `myCpys`/`mySrcs` neighbor lists
-the parallel gather/scatter paths need.  See `doc/partitioning.md`.
+The generator does no MPI decomposition.  Every entity is emitted as `INTERNAL`
+with no ghosts, neighbor lists are empty, and `Spec` has no partitioning
+fields, so a generated mesh is a single-rank mesh.  Splitting one across ranks
+is a separate step: `ume_partition` takes any serial `.ume` and writes the
+per-rank files, with the ghost layers, `cpy_idx`/`src_pe`/`src_idx` and
+`myCpys`/`mySrcs` neighbor lists the parallel gather/scatter paths need.  See
+`doc/partitioning.md`.
 
 Faces are planar and cells are rectangular, so the generator cannot produce
 warped or badly conditioned zones.  Non-uniform `dx/dy/dz` is supported, but
@@ -507,7 +550,7 @@ grading and distortion are not.
 
 ## References
 
-**Mesh discretization**
+### Mesh discretization
 
 - [Burton 1994] D. E. Burton, *Multidimensional discretization of conservation
   laws for unstructured polyhedral grids*, report UCRL-JC-118306, Lawrence
@@ -521,7 +564,7 @@ grading and distortion are not.
   General Grids*, CRC Press, 1996.  Support-operator background for the
   gradient and divergence operators.
 
-**Cell subdivision**
+### Cell subdivision
 
 - [Kuhn 1960] H. W. Kuhn, "Some combinatorial lemmas in topology," *IBM
   Journal of Research and Development* 4(5), 518–524, 1960.  The six-tetrahedra
@@ -534,7 +577,7 @@ grading and distortion are not.
   85(1), 1–29, 2000.  A modern treatment, including the face-conformity
   property §4 relies on.
 
-**Cell selection**
+### Cell selection
 
 - [Eden 1961] M. Eden, "A two-dimensional growth process," in *Proceedings of
   the Fourth Berkeley Symposium on Mathematical Statistics and Probability*,
@@ -549,12 +592,12 @@ grading and distortion are not.
   splittable pseudorandom number generators," in *Proceedings of OOPSLA 2014*,
   453–472, ACM, 2014.  SplitMix64, the generator in `src/Ume/random.hh`.
 - [Durstenfeld 1964] R. Durstenfeld, "Algorithm 235: Random permutation,"
-  *Communications of the ACM* 7(7), 420, 1964.  The in-place Fisher–Yates
+  *Communications of the ACM* 7(7), 420, 1964.  The in-place Fisher-Yates
   shuffle.
 - [Knuth 1997] D. E. Knuth, *The Art of Computer Programming, Vol. 2:
   Seminumerical Algorithms*, 3rd ed., Addison-Wesley, 1997, Algorithm 3.4.2P.
 
-**Implementation**
+### Implementation
 
 - [Trott et al. 2022] C. R. Trott et al., "Kokkos 3: Programming model
   extensions for the exascale era," *IEEE Transactions on Parallel and
