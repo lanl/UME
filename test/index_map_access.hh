@@ -67,7 +67,7 @@ inline std::vector<int> get_index_map(
     Ume::Datastore const &ds, char const *const name) {
   if (!is_array_map(name))
     return ds.caccess_intv(name);
-  auto const host = Ume::host_mirror_of(ds.caccess_inta(name));
+  auto const host = Ume::host_read(ds.caccess_inta(name));
   return std::vector<int>(host.data(), host.data() + host.extent(0));
 }
 

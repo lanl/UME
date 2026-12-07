@@ -28,11 +28,12 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
   /* NOTE: m:c>z, m:c>p and corner_vol already live in the device memory
      space, so they are handed to the kernels below directly rather than being
      mirrored and copied. */
-  auto const &c_to_z_map = mesh.ds->caccess_inta("m:c>z");
-  auto const &c_to_p_map = mesh.ds->caccess_inta("m:c>p");
+  auto const c_to_z_map = Ume::device_read(mesh.ds->caccess_inta("m:c>z"));
+  auto const c_to_p_map = Ume::device_read(mesh.ds->caccess_inta("m:c>p"));
   int const num_local_corners = mesh.corners.local_size();
   auto const &corner_type = mesh.corners.mask;
-  auto const &corner_volume = mesh.ds->caccess_dbla("corner_vol");
+  auto const corner_volume =
+      Ume::device_read(mesh.ds->caccess_dbla("corner_vol"));
   auto const &csurf = mesh.ds->caccess_vec3v("corner_csurf");
   auto const &point_normal = mesh.ds->caccess_vec3v("point_norm");
   auto const &point_type = mesh.points.mask;
@@ -188,8 +189,8 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
 
   /* This routine runs on the host, so mirror the device-resident map and
      corner volume. */
-  auto const h_c_to_z_map = Ume::host_mirror_of(c_to_z_map);
-  auto const h_corner_volume = Ume::host_mirror_of(corner_volume);
+  auto const h_c_to_z_map = Ume::host_read(c_to_z_map);
+  auto const h_corner_volume = Ume::host_read(corner_volume);
   Kokkos::View<double *, HostSpace> h_point_volume(
       point_volume.data(), point_volume.size());
   Kokkos::View<Vec3 *, HostSpace> h_point_gradient(
@@ -254,8 +255,8 @@ void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
       zone_type.data(), zone_type.size());
   /* This routine runs on the host, so mirror the device-resident map and
      corner volume. */
-  auto const h_corner_volume = Ume::host_mirror_of(corner_volume);
-  auto const h_c_to_p_map = Ume::host_mirror_of(c_to_p_map);
+  auto const h_corner_volume = Ume::host_read(corner_volume);
+  auto const h_c_to_p_map = Ume::host_read(c_to_p_map);
   Kokkos::View<Vec3 *, HostSpace> h_zone_gradient(
       zone_gradient.data(), zone_gradient.size());
   Kokkos::View<Vec3 *, HostSpace> h_point_gradient(

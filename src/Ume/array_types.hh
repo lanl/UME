@@ -135,36 +135,44 @@ namespace Ume {
 template <typename V>
 concept Rank1View = Kokkos::is_view_v<V> && (V::rank() == 1);
 
-//! Return a host-accessible, readable mirror of a Rank-1 view
-/*! This aliases the original only when the view already lives in HostSpace,
-    as in a host-only build. Kokkos aliases a mirror only when the memory
-    spaces are the same, so a view in any other space -- CudaUVMSpace
-    included, host-accessible as it is -- is copied into a new HostSpace
-    allocation on every call. */
-template <Rank1View V> inline auto host_mirror_of(V const &v) {
-  return Kokkos::create_mirror_view_and_copy(HostSpace{}, v);
-}
+/* Intent-named access to a Datastore field.  Code that reads a field asks for
+   it through host_read() or device_read() rather than mirroring it itself, so
+   that how a field is kept on each side can change behind these without
+   touching their callers.  Writes still go through host_field_of() and
+   host_field_writeback() below. */
 
-//! Return a host-accessible, readable form of a field of any Datastore type
-/*! The identity for the std::vector-backed field types, and host_mirror_of()
-    for a Rank-1 view. Used by code that must index a field element-wise on the
-    host and is generic over the field type, such as Comm::Buffers<T>.
-
-    NOTE: for a view this returns a mirror *by value*, which aliases the
-    original only in a host-only build and is a distinct copy otherwise (see
-    host_mirror_of()). Callers that write through the result therefore have
-    to copy it back; see host_field_writeback(). */
-template <typename F> decltype(auto) host_field_of(F const &field) {
-  if constexpr (Rank1View<F>)
-    return host_mirror_of(field);
-  else
+//! A read-only, host-accessible form of a field of any Datastore type
+/*! The field itself for the std::vector-backed field types.  For a Rank-1 view,
+    a const HostSpace view of its contents, which aliases the original only
+    when the view already lives in HostSpace, as in a host-only build.  Kokkos
+    aliases a mirror only when the memory spaces are the same, so a view in any
+    other space -- CudaUVMSpace included, host-accessible as it is -- is copied
+    into a new HostSpace allocation on every call.  Used by code that indexes a
+    field element-wise on the host, including code generic over the field
+    type, such as Comm::Buffers<T>::pack. */
+template <typename F> decltype(auto) host_read(F const &field) {
+  if constexpr (Rank1View<F>) {
+    auto const h = Kokkos::create_mirror_view_and_copy(HostSpace{}, field);
+    return typename std::remove_cvref_t<decltype(h)>::const_type(h);
+  } else
     return (field);
 }
 
-//! Non-const counterpart of host_field_of(), for fields that are written
+//! A read-only form of a Rank-1 view field, for a device kernel to capture
+/*! The field already lives in DefaultMemSpace, so this is a const view of the
+    same allocation; nothing is copied. */
+template <Rank1View V> auto device_read(V const &field) {
+  return typename V::const_type(field);
+}
+
+//! A host-accessible form of a field of any Datastore type, for writing
+/*! The field itself for the std::vector-backed field types, and a HostSpace
+    mirror holding a copy of its contents for a Rank-1 view (an alias of it
+    only in a host-only build; see host_read()).  A caller that writes through
+    the result therefore has to copy it back; see host_field_writeback(). */
 template <typename F> decltype(auto) host_field_of(F &field) {
   if constexpr (Rank1View<F>)
-    return host_mirror_of(field);
+    return Kokkos::create_mirror_view_and_copy(HostSpace{}, field);
   else
     return (field);
 }
@@ -203,7 +211,7 @@ template <Rank1View V> void array_resize(V &data, size_t const len) {
     Ume binary files. */
 template <Rank1View V> void write_bin(std::ostream &os, V const &data) {
   using T = typename V::non_const_value_type;
-  auto const h = host_mirror_of(data);
+  auto const h = host_read(data);
   size_t const len = h.extent(0);
   write_bin(os, len);
   if (len > 0) {
@@ -250,8 +258,8 @@ template <Rank1View V, Rank1View W>
 bool array_equal(V const &lhs, W const &rhs) {
   if (lhs.extent(0) != rhs.extent(0))
     return false;
-  auto const hl = host_mirror_of(lhs);
-  auto const hr = host_mirror_of(rhs);
+  auto const hl = host_read(lhs);
+  auto const hr = host_read(rhs);
   for (size_t i = 0; i < hl.extent(0); ++i) {
     if (!(hl(i) == hr(i)))
       return false;

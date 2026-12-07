@@ -25,6 +25,7 @@
 #include "Ume/utils.hh"
 #include <catch2/catch_test_macros.hpp>
 #include <sstream>
+#include <type_traits>
 
 using INTA_T = Ume::DS_Types::INTA_T;
 using INTV_T = Ume::DS_Types::INTV_T;
@@ -79,7 +80,7 @@ TEST_CASE("array reads a vector-written field", "[IO][INTA_T]") {
   Ume::read_bin(iobuf, arr_in); // read by the new INTA_T code path
 
   REQUIRE(arr_in.extent(0) == static_cast<size_t>(n));
-  auto const h = Ume::host_mirror_of(arr_in);
+  auto const h = Ume::host_read(arr_in);
   for (int i = 0; i < n; ++i)
     REQUIRE(h(i) == i * 3);
 }
@@ -136,12 +137,37 @@ TEST_CASE("datastore INTA access", "[Datastore][INTA_T]") {
   REQUIRE(r.extent(0) == 32);
   REQUIRE(r.data() == w.data()); // same allocation, not a copy
 
-  auto const h = Ume::host_mirror_of(r);
+  auto const h = Ume::host_read(r);
   REQUIRE(h(5) == 15);
 }
 
 /*! array_resize must preserve the overlapping elements: scale_mesh grows a
     populated connectivity map and then derives the new half from the old. */
+TEST_CASE("host_read and device_read give read-only views of a field",
+    "[INTA_T]") {
+  INTA_T v("v", 0);
+  fill_seq(v, 5);
+
+  auto const d = Ume::device_read(v);
+  STATIC_REQUIRE(
+      std::is_const_v<typename std::remove_cvref_t<decltype(d)>::value_type>);
+  /* The same allocation: a field already in DefaultMemSpace is not copied. */
+  REQUIRE(d.data() == v.data());
+
+  auto const h = Ume::host_read(v);
+  STATIC_REQUIRE(
+      std::is_const_v<typename std::remove_cvref_t<decltype(h)>::value_type>);
+  /* An alias exactly when the field is already in HostSpace, and a copy in
+     every other space, CudaUVMSpace included. */
+  REQUIRE((h.data() == v.data()) == std::is_same_v<DefaultMemSpace, HostSpace>);
+  for (int i = 0; i < 5; ++i)
+    REQUIRE(h(i) == i * 3);
+
+  /* For the std::vector field types, the field itself. */
+  INTV_T const vec{1, 2, 3};
+  REQUIRE(&Ume::host_read(vec) == &vec);
+}
+
 TEST_CASE("array_resize preserves contents", "[INTA_T]") {
   INTA_T v("v", 0);
 
@@ -154,7 +180,7 @@ TEST_CASE("array_resize preserves contents", "[INTA_T]") {
     fill_seq(v, 8);
     Ume::array_resize(v, 16);
     REQUIRE(v.extent(0) == 16);
-    auto const h = Ume::host_mirror_of(v);
+    auto const h = Ume::host_read(v);
     for (int i = 0; i < 8; ++i)
       REQUIRE(h(i) == i * 3); // original half survived
   }
@@ -163,7 +189,7 @@ TEST_CASE("array_resize preserves contents", "[INTA_T]") {
     fill_seq(v, 8);
     Ume::array_resize(v, 4);
     REQUIRE(v.extent(0) == 4);
-    auto const h = Ume::host_mirror_of(v);
+    auto const h = Ume::host_read(v);
     for (int i = 0; i < 4; ++i)
       REQUIRE(h(i) == i * 3);
   }
@@ -178,7 +204,7 @@ TEST_CASE("array_resize preserves contents", "[INTA_T]") {
     fill_seq(v, 8);
     Ume::array_resize(v, 8);
     REQUIRE(v.extent(0) == 8);
-    auto const h = Ume::host_mirror_of(v);
+    auto const h = Ume::host_read(v);
     REQUIRE(h(7) == 21);
   }
 }

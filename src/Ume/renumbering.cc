@@ -624,8 +624,7 @@ void renumber_c(Mesh &mesh) {
     { /* Corner_minmax */
       /* Access database. */
       /* Runs on the host, so take a host-readable mirror of the map. */
-      auto const c_to_p_map =
-          Ume::host_mirror_of(mesh.ds->caccess_inta("m:c>p"));
+      auto const c_to_p_map = Ume::host_read(mesh.ds->caccess_inta("m:c>p"));
       auto const &ghost_corner_type = mesh.corners.ghost_mask;
       auto const &cg_to_c_map = mesh.corners.cpy_idx;
 

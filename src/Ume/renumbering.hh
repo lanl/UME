@@ -80,8 +80,8 @@ void renumber_a(SOA_Idx::Mesh &mesh);
  *
  * `x_to_y_map` is templated because connectivity maps may be stored either as
  * INTV_T (std::vector) or INTA_T (a Kokkos view); both support size() and
- * subscripting, which is all this function needs. An INTA_T must be passed as
- * a host-accessible mirror, since this runs on the host. */
+ * subscripting, which is all this function needs. An INTA_T must be passed
+ * through Ume::host_read(), since this runs on the host. */
 template <typename MeshEntity1, typename MeshEntity2, typename XToYMap>
 void new_numbering(MeshEntity1 const &x, MeshEntity2 const &y,
                     XToYMap const &x_to_y_map,

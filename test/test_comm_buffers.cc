@@ -96,8 +96,8 @@ TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
   bufs.unpack(field, Op::OVERWRITE);
 
   /* Only the exchanged entities come back; the rest stay zero. */
-  auto const h_field = Ume::host_mirror_of(field);
-  auto const h_original = Ume::host_mirror_of(original);
+  auto const h_field = Ume::host_read(field);
+  auto const h_original = Ume::host_read(original);
   for (std::size_t i : {0u, 2u, 4u, 1u, 5u})
     CHECK(h_field(i) == h_original(i));
   for (std::size_t i : {3u, 6u, 7u})
@@ -153,7 +153,7 @@ template <class Field> std::pair<Field, Field> numbered_and_zeroed() {
 template <class Field>
 auto element(Field const &field, int const e) -> typename Field::value_type {
   if constexpr (Ume::Rank1View<Field>)
-    return Ume::host_mirror_of(field)(e);
+    return Ume::host_read(field)(e);
   else
     return field[e];
 }

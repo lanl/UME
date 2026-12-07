@@ -89,7 +89,7 @@ NOTE: `DefaultMemSpace` resolves to `CudaUVMSpace` here, because Kokkos
 defines `KOKKOS_HAS_SHARED_SPACE` whenever CUDA is enabled (see
 `src/Ume/mem_exec_spaces.hh`), whatever `Kokkos_ENABLE_IMPL_CUDA_UNIFIED_MEMORY`
 is set to. The Datastore's array fields are therefore host-accessible, but a
-host mirror of one is still a real copy: `host_mirror_of()` asks for a
+host mirror of one is still a real copy: `host_read()` asks for a
 `HostSpace` mirror, and Kokkos aliases a mirror only when the memory spaces
 are the same. Discrete `CudaSpace` fields cannot be selected yet, so that path
 is not covered by this entry.
