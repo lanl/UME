@@ -855,12 +855,44 @@ if(TARGET ume_mpi)
       "-DEXPECT=unexpected argument \"extra\".*Usage: ume_mpi <basename>.*Transport::abort: invalid arguments"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
+  # UME_CHECKSUMS prints a line per output on each rank, after the last timed
+  # section (the renumbering, skipped on this mesh, is the last).  The mesh's
+  # zone gradients are four zero Vec3s and its point gradients and face areas
+  # are empty, so every value is fixed: an empty output hashes to the FNV-1a
+  # offset basis.  Unset, or set to 0, it prints none.
+  add_test(NAME ume_mpi_checksums
+    COMMAND ${CMAKE_COMMAND}
+      -DARGS=lower-interior
+      -DENV=UME_CHECKSUMS=1
+      -DSTATUS=0
+      "-DEXPECT=Skipping renumbering.*checksum PE0 zgrad n=4 sum=0 hash=0243cfa845185aa5\n.*checksum PE0 pgrad n=0 sum=0 hash=cbf29ce484222325\n.*checksum PE0 zgrad_invert n=4 sum=0 hash=0243cfa845185aa5\n.*checksum PE0 pgrad_invert n=0 sum=0 hash=cbf29ce484222325\n.*checksum PE0 face_area n=0 sum=0 hash=cbf29ce484222325\n.*Done\\."
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_checksums_off_by_default
+    COMMAND ${CMAKE_COMMAND}
+      -DARGS=lower-interior
+      -DSTATUS=0
+      "-DEXPECT=Checking gradient result.*Done\\."
+      "-DREJECT=checksum PE"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_checksums_zero_is_off
+    COMMAND ${CMAKE_COMMAND}
+      -DARGS=lower-interior
+      -DENV=UME_CHECKSUMS=0
+      -DSTATUS=0
+      "-DEXPECT=Checking gradient result.*Done\\."
+      "-DREJECT=checksum PE"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
   set_tests_properties(
     ume_mpi_no_interior_zone ume_mpi_interior_zones_in_lower_half
     ume_mpi_nan_gradient_reported ume_mpi_long_basename ume_mpi_truncated_mesh
     ume_mpi_negative_iteration_count ume_mpi_trailing_garbage_iteration_count
     ume_mpi_iteration_count ume_mpi_missing_iteration_count
-    ume_mpi_unknown_argument ume_mpi_argument_after_iteration_count PROPERTIES
+    ume_mpi_unknown_argument ume_mpi_argument_after_iteration_count
+    ume_mpi_checksums ume_mpi_checksums_off_by_default
+    ume_mpi_checksums_zero_is_off PROPERTIES
     FIXTURES_REQUIRED ume_mpi_zone_mask_meshes
     TIMEOUT 90)
 endif()

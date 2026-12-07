@@ -20,6 +20,27 @@
   should have filenames of the form '<basename>.<pe>.ume', where <basename> is
   an arbitray string provided on the command line, and <pe> is a rank number
   with a printf format of "%05d" (zero-filled, five digits)
+
+  With the environment variable UME_CHECKSUMS set to anything but "" or "0",
+  each rank prints a line per output of the run -- the two gradient pairs and
+  the face areas -- once every timed section is over, so that the host reads
+  they take do not count against any timing:
+
+      checksum PE<pe> <output> n=<count> sum=<weighted sum> hash=<hex>
+
+  `sum` adds every element (a Vec3 as x + 2y + 3z) in long double; `hash` is
+  a 64-bit FNV-1a over the elements' bit patterns in index order.  These are
+  how a change that moves data between ranks or between host and device is
+  checked against the code before it: the driver's gradient comparison checks
+  one computation against another on the same data, and cannot see an
+  exchange that left every rank with the same wrong answer.
+
+  Only a deterministic run can be compared bit for bit, by `hash` or by
+  `sum`: the same build and rank count, and no atomic or reduction whose
+  order varies from run to run -- one host thread (OMP_NUM_THREADS=1), and
+  no GPU, whose atomics carry no ordering guarantee.  Otherwise compare `sum`
+  within a tolerance, and only where it does not cancel: a sum near zero next
+  to elements of order one carries none of their digits.
 */
 
 #include "Ume/Comm_MPI.hh"
@@ -31,8 +52,12 @@
 #include "Ume/renumbering.hh"
 #include "Ume/utils.hh"
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <charconv>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <iostream>
@@ -58,6 +83,9 @@ void check_gradzatz_diffs(Mesh const &mesh, int const &centered_zone_index,
 void report_gradient_mismatches(int const mype,
     Ume::SOA_Idx::Entity const &entity, char const tag, std::string_view label,
     VEC3V_T const &grad, VEC3V_T const &grad_invert, double const tol);
+bool checksums_requested();
+template <class Field>
+void print_checksum(int const mype, char const *const name, Field const &field);
 
 } // namespace
 
@@ -266,6 +294,16 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
     }
   }
 
+  /* After every timed section: on the host, these read the outputs, which
+     for an array field would sync it. */
+  if (checksums_requested()) {
+    print_checksum(comm.pe(), "zgrad", zgrad);
+    print_checksum(comm.pe(), "pgrad", pgrad);
+    print_checksum(comm.pe(), "zgrad_invert", zgrad_invert);
+    print_checksum(comm.pe(), "pgrad_invert", pgrad_invert);
+    print_checksum(comm.pe(), "face_area", face_area);
+  }
+
   if (comm.pe() == 0)
     std::cout << "Done." << std::endl;
 
@@ -434,6 +472,51 @@ void report_gradient_mismatches(int const mype,
                 << grad_invert[i] << '\n';
     }
   }
+}
+
+/* Whether UME_CHECKSUMS asks for the per-rank checksums of the outputs: set
+   to anything but "" or "0". */
+bool checksums_requested() {
+  char const *const value = std::getenv("UME_CHECKSUMS");
+  return value != nullptr && *value != '\0' && std::string_view{value} != "0";
+}
+
+/* The components of an output element, for the checksums: a scalar output
+   has one, a Vec3 output three. */
+constexpr int num_components(double) { return 1; }
+constexpr int num_components(VEC3_T const &) { return 3; }
+double component(double const v, int) { return v; }
+double component(VEC3_T const &v, int const k) { return v[k]; }
+
+/* Print rank `mype`'s checksum line for the output `field`: its element
+   count, its weighted sum and a hash of its bit patterns (see the file
+   comment).  The whole line is written with one call, so that the ranks'
+   lines cannot interleave.  host_read() makes this work for an array field
+   as well as a std::vector one. */
+template <class Field>
+void print_checksum(
+    int const mype, char const *const name, Field const &field) {
+  auto const h = Ume::host_read(field);
+  std::size_t const n = Ume::field_size(field);
+  long double sum = 0.0L;
+  std::uint64_t hash = 0xcbf29ce484222325ULL; // FNV-1a offset basis
+  for (std::size_t i = 0; i < n; ++i) {
+    auto const &e = h[i];
+    for (int k = 0; k < num_components(e); ++k) {
+      double const c = component(e, k);
+      sum += static_cast<long double>(k + 1) * c;
+      auto bits = std::bit_cast<std::uint64_t>(c);
+      for (int b = 0; b < 8; ++b, bits >>= 8) {
+        hash ^= bits & 0xffU;
+        hash *= 0x100000001b3ULL; // FNV-1a prime
+      }
+    }
+  }
+  std::string const line = std::format("checksum PE{} {} n={} sum={:.17g} "
+                                       "hash={:016x}\n",
+      mype, name, n, static_cast<double>(sum), hash);
+  std::fputs(line.c_str(), stdout);
+  std::fflush(stdout);
 }
 
 } // namespace

@@ -120,6 +120,14 @@ Where there is expected to be a set of files named as if generated
 with `sprintf(filename, '%s.%05d.ume', prefix, rank)` for 0 <= rank <
 n. 
 
+With `UME_CHECKSUMS=1` in the environment, every rank of `ume_mpi`
+also prints a checksum line for each output (the gradients and the face
+areas) once the timed sections are over: a weighted sum and a hash of
+the bit patterns. Comparing them between two builds checks a change
+against the code before it. Only a deterministic run (the same build and
+rank count, `OMP_NUM_THREADS=1`, no GPU) can be compared bit for bit;
+otherwise compare the sums within a tolerance. See `src/ume_mpi.cc`.
+
 There will also be two utility executables: `txt2bin` and `scale_mesh`.
 The `txt2bin` utility takes in an `.umetxt` file and converts it to
 a binary representation that is ingestible by Ume.
