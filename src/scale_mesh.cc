@@ -323,7 +323,7 @@ void stitch(Ume::SOA_Idx::Mesh &mesh, const int dim) {
   auto &s_to_e_map = mesh.ds->access_intv("m:s>e");
   auto &s_to_p1_map = mesh.ds->access_intv("m:s>p1");
   auto &s_to_p2_map = mesh.ds->access_intv("m:s>p2");
-  auto &s_to_f_map = mesh.ds->access_intv("m:s>f");
+  auto &s_to_f_map = mesh.ds->access_inta("m:s>f");
   auto &s_to_c1_map = mesh.ds->access_intv("m:s>c1");
   auto &s_to_c2_map = mesh.ds->access_intv("m:s>c2");
   auto &s_to_s2_map = mesh.ds->access_intv("m:s>s2");

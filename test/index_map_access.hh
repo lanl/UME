@@ -42,7 +42,7 @@ namespace Ume::Test {
 /*! Keep this in step with the Types::INTA entries registered in the entity
     constructors (see SOA_Idx_Corners.cc). */
 inline bool is_array_map(std::string_view const name) {
-  return name == "m:c>z" || name == "m:c>p";
+  return name == "m:c>z" || name == "m:c>p" || name == "m:s>f";
 }
 
 //! Overwrite the index map `name` with `values`

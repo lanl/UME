@@ -319,7 +319,10 @@ void read_sides(std::istream &is, Sides &sides, const int kksl, const int kksll,
   auto &p1 = sides.ds().access_intv("m:s>p1");
   auto &p2 = sides.ds().access_intv("m:s>p2");
   auto &e = sides.ds().access_intv("m:s>e");
-  auto &f = sides.ds().access_intv("m:s>f");
+  /* An array field: filled element-wise on its host side, which host_write()
+     hands out; the device side is brought up to date when a kernel next
+     reads it. */
+  auto const f = Ume::host_write(sides.ds().access_inta("m:s>f"));
   auto &c1 = sides.ds().access_intv("m:s>c1");
   auto &c2 = sides.ds().access_intv("m:s>c2");
   auto &s2 = sides.ds().access_intv("m:s>s2");

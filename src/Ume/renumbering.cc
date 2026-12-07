@@ -498,7 +498,7 @@ void renumber_f(Mesh &mesh) {
     { /* Faces_minmax */
       /* Access database. */
       auto const &side_type = mesh.sides.mask;
-      auto const &s_to_f_map = mesh.ds->caccess_intv("m:s>f");
+      auto const s_to_f_map = Ume::host_read(mesh.ds->caccess_inta("m:s>f"));
       auto const &s_to_s2_map = mesh.ds->caccess_intv("m:s>s2");
 
       /* Use simple map for ghosts. */

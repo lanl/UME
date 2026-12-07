@@ -62,7 +62,7 @@ bool Faces::VAR_fcoord::init_() const {
   int const fll{faces().size()};
   int const fl{faces().local_size()};
   int const sl{sides().local_size()};
-  auto const &s2f{caccess_intv("m:s>f")};
+  auto const &s2f{caccess_inta("m:s>f")};
   auto const &s2p1{caccess_intv("m:s>p1")};
   auto const &pcoord{caccess_vec3v("pcoord")};
   auto const &smask{sides().mask};
@@ -74,7 +74,7 @@ bool Faces::VAR_fcoord::init_() const {
   Kokkos::View<Vec3 *, HostSpace> h_fcoord(fcoord.data(), fcoord.size());
   Kokkos::View<const Vec3 *, HostSpace> h_pcoord(pcoord.data(), pcoord.size());
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
-  Kokkos::View<const int *, HostSpace> h_s2f(s2f.data(), s2f.size());
+  auto const h_s2f = Ume::host_read(s2f);
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
   Kokkos::View<int *, HostSpace> h_num_face_pts(
       num_face_pts.data(), num_face_pts.size());

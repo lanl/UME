@@ -300,7 +300,9 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
   std::vector<int> side_of_slot(nside);
   std::iota(side_of_slot.begin(), side_of_slot.end(), 0);
   std::shuffle(side_of_slot.begin(), side_of_slot.end(), std::mt19937{8});
-  auto &s_to_f = mesh.ds->access_intv("m:s>f");
+  /* m:s>f is an array field, so it is built here and stored through the
+     helper below; the other side maps are filled in place. */
+  Ume::DS_Types::INTV_T s_to_f(nside);
   auto &s_to_p1 = mesh.ds->access_intv("m:s>p1");
   auto &s_to_p2 = mesh.ds->access_intv("m:s>p2");
   auto &s_to_s2 = mesh.ds->access_intv("m:s>s2");
@@ -321,6 +323,7 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
                                               : short{1};
     }
   }
+  Ume::Test::set_index_map(*mesh.ds, "m:s>f", s_to_f);
 
   /* The single-threaded reference: the first zone's sides of each face that
      this rank owns.  It reads the same side_surz the kernel does, so it holds
@@ -436,11 +439,10 @@ TEST_CASE("zone and face centroids count every point, whichever thread "
     std::fill(mesh.zones.mask.begin(), mesh.zones.mask.end(), short{1});
     std::fill(mesh.faces.mask.begin(), mesh.faces.mask.end(), short{1});
 
-    /* The corner maps are INTA_T, so build them host-side and store them
-       through the helper; the side maps are still INTV_T and are filled in
+    /* The corner maps and m:s>f are INTA_T, so build them host-side and store
+       them through the helper; m:s>p1 is still INTV_T and is filled in
        place. */
-    Ume::DS_Types::INTV_T c_to_z(nmember), c_to_p(nmember);
-    auto &s_to_f = mesh.ds->access_intv("m:s>f");
+    Ume::DS_Types::INTV_T c_to_z(nmember), c_to_p(nmember), s_to_f(nmember);
     auto &s_to_p1 = mesh.ds->access_intv("m:s>p1");
     for (int m = 0; m < nmember; ++m) {
       c_to_z[m] = s_to_f[m] = elem_of(m);
@@ -450,6 +452,7 @@ TEST_CASE("zone and face centroids count every point, whichever thread "
     }
     Ume::Test::set_index_map(*mesh.ds, "m:c>z", c_to_z);
     Ume::Test::set_index_map(*mesh.ds, "m:c>p", c_to_p);
+    Ume::Test::set_index_map(*mesh.ds, "m:s>f", s_to_f);
 
     Ume::DS_Types::VEC3V_T const zone_reference =
         serial_centroids(nelem, c_to_z, c_to_p, mesh.corners.mask, pcoord);
