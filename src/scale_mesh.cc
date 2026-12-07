@@ -235,16 +235,15 @@ void update_entity(Ume::DS_Types::INTV_T &map, const int iter_start,
   }
 }
 
-//! update_entity for a managed Rank-1 view map
-/*! The view may live in a device memory space, which cannot be indexed from
-    the host, so the update is applied to a host mirror and copied back. */
+//! update_entity for an array (host and device) map
+/*! Applied to the host side, which host_write() syncs first: the copied half
+    is derived from the original half. */
 void update_entity(Ume::DS_Types::INTA_T &map, const int iter_start,
     const int iter_end, const int delta) {
-  auto h_map = Kokkos::create_mirror_view_and_copy(HostSpace{}, map);
+  auto const h_map = Ume::host_write(map);
   for (int e = iter_start; e < iter_end; ++e) {
     h_map(e) = offset_index(h_map(e - iter_start), delta);
   }
-  Kokkos::deep_copy(map, h_map);
 }
 
 void stitch(Ume::SOA_Idx::Mesh &mesh, const int dim) {

@@ -26,6 +26,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <sstream>
 #include <type_traits>
+#include <utility>
 
 using INTA_T = Ume::DS_Types::INTA_T;
 using INTV_T = Ume::DS_Types::INTV_T;
@@ -33,16 +34,42 @@ using Types = Ume::DS_Types::Types;
 
 namespace {
 
-//! Fill a managed Rank-1 int view with f(i), via a host mirror
+//! Fill an int array field with i * stride, on the host side
 void fill_seq(INTA_T &v, int const n, int const stride = 3) {
-  Kokkos::realloc(v, n);
-  auto h = Kokkos::create_mirror_view(HostSpace{}, v);
+  Ume::array_realloc(v, n);
+  auto const h = Ume::host_overwrite(v);
   for (int i = 0; i < n; ++i)
     h(i) = i * stride;
-  Kokkos::deep_copy(v, h);
 }
 
 } // namespace
+
+/* Outside the anonymous namespace: nvcc places limits on the functions an
+   extended (device) lambda may be defined in. */
+namespace array_io_test {
+
+//! The sum of an int array field's elements, computed by a device kernel
+int device_sum(INTA_T const &v) {
+  auto const d = Ume::device_read(v);
+  int sum = 0;
+  Kokkos::parallel_reduce(
+      "device_sum", Kokkos::RangePolicy<DevExecSpace>(0, d.extent(0)),
+      KOKKOS_LAMBDA(int const i, int &s) { s += d(i); }, sum);
+  return sum;
+}
+
+//! Add `delta` to every element of an int array field, in a device kernel
+void device_add(INTA_T &v, int const delta) {
+  auto const d = Ume::device_write(v);
+  Kokkos::parallel_for(
+      "device_add", Kokkos::RangePolicy<DevExecSpace>(0, d.extent(0)),
+      KOKKOS_LAMBDA(int const i) { d(i) += delta; });
+}
+
+} // namespace array_io_test
+
+using array_io_test::device_add;
+using array_io_test::device_sum;
 
 TEST_CASE("array round-trip", "[IO][INTA_T]") {
   int const n = 213;
@@ -107,15 +134,13 @@ TEST_CASE("array_equal compares contents, not handles", "[IO][INTA_T]") {
   fill_seq(a, 16);
   fill_seq(b, 16);
 
-  REQUIRE(a.data() != b.data()); // genuinely distinct allocations
+  // genuinely distinct allocations
+  REQUIRE(a.view_device().data() != b.view_device().data());
   REQUIRE(Ume::array_equal(a, b));
   REQUIRE(Ume::array_equal(a, a));
 
   // A single differing element must be detected
-  auto hb = Kokkos::create_mirror_view(HostSpace{}, b);
-  Kokkos::deep_copy(hb, b);
-  hb(9) += 1;
-  Kokkos::deep_copy(b, hb);
+  Ume::host_write(b)(9) += 1;
   REQUIRE_FALSE(Ume::array_equal(a, b));
 
   // Differing extents are unequal, not a crash
@@ -135,14 +160,13 @@ TEST_CASE("datastore INTA access", "[Datastore][INTA_T]") {
 
   auto const &r = root->caccess_inta("arr");
   REQUIRE(r.extent(0) == 32);
-  REQUIRE(r.data() == w.data()); // same allocation, not a copy
+  // same allocation, not a copy
+  REQUIRE(r.view_device().data() == w.view_device().data());
 
   auto const h = Ume::host_read(r);
   REQUIRE(h(5) == 15);
 }
 
-/*! array_resize must preserve the overlapping elements: scale_mesh grows a
-    populated connectivity map and then derives the new half from the old. */
 TEST_CASE("host_read and device_read give read-only views of a field",
     "[INTA_T]") {
   INTA_T v("v", 0);
@@ -151,15 +175,18 @@ TEST_CASE("host_read and device_read give read-only views of a field",
   auto const d = Ume::device_read(v);
   STATIC_REQUIRE(
       std::is_const_v<typename std::remove_cvref_t<decltype(d)>::value_type>);
-  /* The same allocation: a field already in DefaultMemSpace is not copied. */
-  REQUIRE(d.data() == v.data());
+  /* The device side itself, not a copy of it. */
+  REQUIRE(d.data() == v.view_device().data());
 
   auto const h = Ume::host_read(v);
   STATIC_REQUIRE(
       std::is_const_v<typename std::remove_cvref_t<decltype(h)>::value_type>);
-  /* An alias exactly when the field is already in HostSpace, and a copy in
-     every other space, CudaUVMSpace included. */
-  REQUIRE((h.data() == v.data()) == std::is_same_v<DefaultMemSpace, HostSpace>);
+  /* The host side, which is the device side's allocation exactly when both
+     sides are in the same memory space: in a host-only build and under
+     CudaUVMSpace, but not in a discrete device space. */
+  REQUIRE((h.data() == v.view_device().data()) ==
+      std::is_same_v<INTA_T::t_host::memory_space,
+          INTA_T::t_dev::memory_space>);
   for (int i = 0; i < 5; ++i)
     REQUIRE(h(i) == i * 3);
 
@@ -182,6 +209,71 @@ TEST_CASE("UME_DISCRETE_DEVICE_MEMORY selects the CUDA memory space",
 }
 #endif
 
+/* The tests below are what a discrete device memory space
+   (UME_DISCRETE_DEVICE_MEMORY) is for. In a host-only build, and under
+   CudaUVMSpace, the host and device sides of a field are one allocation, so a
+   write that is never marked, or a sync that is never made, still reads back
+   correctly; only with two copies does each of them fail without the
+   bookkeeping it checks. */
+
+TEST_CASE("a host write reaches a device kernel", "[INTA_T][sync]") {
+  INTA_T v("v", 0);
+  fill_seq(v, 100); // 0, 3, ..., 297 on the host side
+  /* Through a const reference, as kernels get fields from caccess_inta(). */
+  REQUIRE(device_sum(std::as_const(v)) == 3 * 4950);
+}
+
+TEST_CASE("a device write reaches the host", "[INTA_T][sync]") {
+  INTA_T v("v", 0);
+  fill_seq(v, 10);
+  device_add(v, 1);
+  auto const h = Ume::host_read(std::as_const(v));
+  for (int i = 0; i < 10; ++i)
+    REQUIRE(h(i) == 3 * i + 1);
+}
+
+TEST_CASE("a host write keeps what a device kernel wrote", "[INTA_T][sync]") {
+  INTA_T v("v", 0);
+  fill_seq(v, 10); // sum 135
+  device_add(v, 1); // sum 145, on the device side only
+  /* host_write() has to bring the host side up to date before marking it:
+     marking it alone would make the device side's +1s the stale copy. */
+  Ume::host_write(v)(0) = 1000; // was 1
+  REQUIRE(device_sum(v) == 145 - 1 + 1000);
+}
+
+TEST_CASE(
+    "array_realloc to the same extent zeroes both sides", "[INTA_T][sync]") {
+  INTA_T v("v", 0);
+  fill_seq(v, 8);
+  REQUIRE(device_sum(v) == 84); // both sides now hold 0, 3, ..., 21
+  /* Kokkos::realloc() to the same extent zeroes the device side only and
+     marks both current, leaving the host side's old contents as though they
+     were synced. */
+  Ume::array_realloc(v, 8);
+  auto const h = Ume::host_read(std::as_const(v));
+  for (int i = 0; i < 8; ++i)
+    REQUIRE(h(i) == 0);
+  REQUIRE(device_sum(v) == 0);
+}
+
+TEST_CASE("a field read from a stream reaches a device kernel",
+    "[INTA_T][sync][IO]") {
+  /* A Datastore entry starts as a default-constructed DualView, which has no
+     record of which side is current until it is first sized; read_bin() is
+     what sizes the corner maps when a mesh is read. */
+  INTV_T const values{4, 8, 15, 16, 23, 42};
+  std::stringstream iobuf;
+  Ume::write_bin(iobuf, values);
+
+  auto root = Ume::Datastore::create_root();
+  root->insert("arr", std::make_unique<Ume::DS_Entry>(Types::INTA));
+  Ume::read_bin(iobuf, root->access_inta("arr"));
+  REQUIRE(device_sum(root->caccess_inta("arr")) == 108);
+}
+
+/*! array_resize must preserve the overlapping elements: scale_mesh grows a
+    populated connectivity map and then derives the new half from the old. */
 TEST_CASE("array_resize preserves contents", "[INTA_T]") {
   INTA_T v("v", 0);
 
@@ -232,20 +324,18 @@ TEST_CASE("corners round-trip with INTA corner maps", "[Mesh][INTA_T]") {
   Ume::SOA_Idx::Mesh out;
   out.corners.resize(local, total, ghost);
 
-  /* Both maps are now device-resident; fill them through host mirrors. */
+  /* Both maps are array fields; fill them on the host side. */
   auto &c2z = out.corners.ds().access_inta("m:c>z");
   auto &c2p = out.corners.ds().access_inta("m:c>p");
   REQUIRE(c2z.extent(0) == static_cast<size_t>(total));
   REQUIRE(c2p.extent(0) == static_cast<size_t>(total));
   {
-    auto hz = Kokkos::create_mirror_view(HostSpace{}, c2z);
-    auto hp = Kokkos::create_mirror_view(HostSpace{}, c2p);
+    auto const hz = Ume::host_overwrite(c2z);
+    auto const hp = Ume::host_overwrite(c2p);
     for (int c = 0; c < total; ++c) {
       hz(c) = (c * 7) % 11;
       hp(c) = (c * 5) % 13;
     }
-    Kokkos::deep_copy(c2z, hz);
-    Kokkos::deep_copy(c2p, hp);
   }
 
   for (int c = 0; c < total; ++c) {
@@ -272,16 +362,12 @@ TEST_CASE("corners round-trip with INTA corner maps", "[Mesh][INTA_T]") {
      otherwise txt2bin's verification would silently pass on corrupt data. */
   for (char const *map : {"m:c>z", "m:c>p"}) {
     auto &in_map = in.corners.ds().access_inta(map);
-    auto h = Kokkos::create_mirror_view(HostSpace{}, in_map);
-    Kokkos::deep_copy(h, in_map);
-    h(total / 2) += 1;
-    Kokkos::deep_copy(in_map, h);
+    Ume::host_write(in_map)(total / 2) += 1;
 
     REQUIRE_FALSE(out.corners == in.corners);
 
     /* Restore, so the next iteration tests its map in isolation. */
-    h(total / 2) -= 1;
-    Kokkos::deep_copy(in_map, h);
+    Ume::host_write(in_map)(total / 2) -= 1;
     REQUIRE(out.corners == in.corners);
   }
 }

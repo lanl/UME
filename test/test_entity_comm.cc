@@ -127,10 +127,10 @@ constexpr std::array<std::string_view, 3> kind_names{
     "gather", "scatter", "gathscat"};
 
 //! A field of `n` elements, default-initialized
-/*! A Kokkos view takes a label as well as an extent, and cannot be sized by
-    the single-argument std::vector spelling. */
+/*! An array field (a DualView) takes a label as well as an extent, and cannot
+    be sized by the single-argument std::vector spelling. */
 template <class Field> Field sized(std::size_t const n) {
-  if constexpr (Ume::Rank1View<Field>)
+  if constexpr (Ume::Rank1DualView<Field>)
     return Field("field", n);
   else
     return Field(n);
@@ -141,21 +141,19 @@ template <class Field> Field numbered(std::size_t const n) {
   using Elem = typename Field::value_type;
   using Base = typename DS_Type_Info<Field>::base_type;
   Field field = sized<Field>(n);
-  /* Written element-wise on the host; for a view this goes through a mirror,
-     which may be a distinct allocation. */
-  decltype(auto) h_field = Ume::host_field_of(field);
+  /* Written element-wise on the host side of an array field. */
+  decltype(auto) h_field = Ume::host_overwrite(field);
   for (std::size_t i = 0; i < n; ++i)
     h_field[i] = Elem(static_cast<Base>(i + 1));
-  Ume::host_field_writeback(field, h_field);
   return field;
 }
 
 //! Element-wise equality, for a field of any Datastore type
 /*! NOTE: Kokkos::View::operator== compares allocation handles rather than
-    contents, so the view-backed field types need array_equal. Comparing them
+    contents, so the array field types need array_equal. Comparing them
     with == would make every check below pass unconditionally. */
 template <class Field> bool fields_equal(Field const &a, Field const &b) {
-  if constexpr (Ume::Rank1View<Field>)
+  if constexpr (Ume::Rank1DualView<Field>)
     return Ume::array_equal(a, b);
   else
     return a == b;

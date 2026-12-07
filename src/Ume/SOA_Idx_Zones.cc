@@ -69,8 +69,7 @@ bool Zones::VAR_zcoord::init_() const {
   Kokkos::View<Vec3 *, HostSpace> h_zcoord(zcoord.data(), zcoord.size());
   Kokkos::View<const Vec3 *, HostSpace> h_pcoord(pcoord.data(), pcoord.size());
   Kokkos::View<const short *, HostSpace> h_cmask(cmask.data(), cmask.size());
-  /* This kernel runs on the host, so take a host-readable mirror of the
-     (possibly device-resident) corner-to-zone map. */
+  /* This kernel runs on the host, so read the corner maps' host sides. */
   auto const h_c2z = Ume::host_read(c2z);
   auto const h_c2p = Ume::host_read(c2p);
   Kokkos::View<int *, HostSpace> h_num_zone_pts(

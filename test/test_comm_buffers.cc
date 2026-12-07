@@ -35,6 +35,22 @@ Neighbors two_remotes() { return Neighbors{{1, {0, 2, 4}}, {3, {1, 5}}}; }
 
 } // namespace
 
+/* Outside the anonymous namespace: nvcc places limits on the functions an
+   extended (device) lambda may be defined in. */
+namespace comm_buffers_test {
+
+//! The sum of a double array field's elements, computed by a device kernel
+double device_sum(DS_Types::DBLA_T const &field) {
+  auto const d = Ume::device_read(field);
+  double sum = 0.0;
+  Kokkos::parallel_reduce(
+      "device_sum", Kokkos::RangePolicy<DevExecSpace>(0, d.extent(0)),
+      KOKKOS_LAMBDA(int const i, double &s) { s += d(i); }, sum);
+  return sum;
+}
+
+} // namespace comm_buffers_test
+
 TEMPLATE_TEST_CASE("comm buffers: pack then unpack is the identity", "[comm]",
     DS_Types::INTV_T, DS_Types::DBLV_T, DS_Types::VEC3V_T) {
   using Field = TestType;
@@ -74,13 +90,11 @@ TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
   using Field = DS_Types::DBLA_T;
   Field field("field", 8);
   Field original("original", 8);
-  {
-    auto h = Kokkos::create_mirror_view(HostSpace{}, field);
+  for (Field *f : {&field, &original}) {
+    auto const h = Ume::host_overwrite(*f);
     for (std::size_t i = 0; i < h.extent(0); ++i)
       h(i) = static_cast<double>(i + 1);
-    Kokkos::deep_copy(field, h);
   }
-  Kokkos::deep_copy(original, field);
   REQUIRE(Ume::array_equal(field, original));
 
   Buffers<Field> bufs{two_remotes()};
@@ -88,8 +102,9 @@ TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
   bufs.pack(field);
 
   /* Scribble over the field so the unpack has to put the values back rather
-     than merely leave them alone. */
-  Kokkos::deep_copy(field, 0.0);
+     than merely leave them alone. On the device side, so that the unpack, which
+     runs on the host side, has to sync from it first. */
+  Kokkos::deep_copy(Ume::device_overwrite(field), 0.0);
   // Positive control: the scribble must flip the comparison checked below.
   REQUIRE_FALSE(Ume::array_equal(field, original));
 
@@ -102,6 +117,10 @@ TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
     CHECK(h_field(i) == h_original(i));
   for (std::size_t i : {3u, 6u, 7u})
     CHECK(h_field(i) == 0.0);
+
+  /* And a kernel sees what the unpack wrote: unpack() has to mark the host
+     side modified, or the device side keeps the scribble. */
+  CHECK(comm_buffers_test::device_sum(field) == 1.0 + 3.0 + 5.0 + 2.0 + 6.0);
 }
 
 TEST_CASE(
@@ -127,19 +146,18 @@ TEST_CASE(
 namespace {
 
 /*! A field of 8 elements, numbered 1..8, and a zeroed one of the same size.
-    The view-backed field types need a label and are filled through a host
-    mirror, so they cannot share the std::vector spelling. */
+    The array field types need a label and are filled through their host
+    side, so they cannot share the std::vector spelling. */
 template <class Field> std::pair<Field, Field> numbered_and_zeroed() {
   using Elem = typename Field::value_type;
   using Base = typename DS_Type_Info<Field>::base_type;
   constexpr std::size_t n = 8;
 
-  if constexpr (Ume::Rank1View<Field>) {
+  if constexpr (Ume::Rank1DualView<Field>) {
     Field field("field", n);
-    auto h = Kokkos::create_mirror_view(HostSpace{}, field);
+    auto const h = Ume::host_overwrite(field);
     for (std::size_t i = 0; i < n; ++i)
       h(i) = Elem(static_cast<Base>(i + 1));
-    Kokkos::deep_copy(field, h);
     return {field, Field("received", n)};
   } else {
     Field field(n);
@@ -152,7 +170,7 @@ template <class Field> std::pair<Field, Field> numbered_and_zeroed() {
 //! Read element `e` of a field of any Datastore type, on the host
 template <class Field>
 auto element(Field const &field, int const e) -> typename Field::value_type {
-  if constexpr (Ume::Rank1View<Field>)
+  if constexpr (Ume::Rank1DualView<Field>)
     return Ume::host_read(field)(e);
   else
     return field[e];

@@ -128,7 +128,7 @@ void Entity::resize(int const local, int const total, int const ghost) {
 }
 
 template <typename FT> void Entity::gather(Comm::Op const op, FT &field) {
-  assert(static_cast<int>(field.size()) == size());
+  assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
   Comm::Buffers<FT> cpyBufs(myCpys);
@@ -139,7 +139,7 @@ template <typename FT> void Entity::gather(Comm::Op const op, FT &field) {
 }
 
 template <typename FT> void Entity::scatter(FT &field) {
-  assert(static_cast<int>(field.size()) == size());
+  assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
   Comm::Buffers<FT> cpyBufs(myCpys);
@@ -150,7 +150,7 @@ template <typename FT> void Entity::scatter(FT &field) {
 }
 
 template <typename FT> void Entity::gathscat(Comm::Op const op, FT &field) {
-  assert(static_cast<int>(field.size()) == size());
+  assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
   Comm::Buffers<FT> cpyBufs(myCpys);

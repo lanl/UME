@@ -30,30 +30,30 @@ struct DS_Types {
   enum class Types {
     INT, //!< scalar integer
     INTV, //!< vector<int>
-    INTA, //!< ArrayRank1<int>
+    INTA, //!< DArrayRank1<int>
     INTRR, //!< RaggedRight<int>
     DBL, //!< scalar double
     DBLV, //!< vector<double>
-    DBLA, //!< ArrayRank1<double>
+    DBLA, //!< DArrayRank1<double>
     DBLRR, //!< RaggedRight<double>
     VEC3, //!< scalar Vec3
     VEC3V, //!< vector<Vec3>
-    VEC3A, //!< ArrayRank1<Vec3>
+    VEC3A, //!< DArrayRank1<Vec3>
     VEC3RR, //!< RaggedRight<Vec3>
     NONE //!< Placeholder
   };
   // The actual C++ type declarations
   using INT_T = int; //!< scalar integer type
   using INTV_T = std::vector<INT_T>; //!< vector<int> type
-  using INTA_T = MArrayRank1<INT_T>; //!< managed Rank-1 int array type
+  using INTA_T = DArrayRank1<INT_T>; //!< host+device Rank-1 int array
   using INTRR_T = RaggedRight<INT_T>; //!< RaggedRight<int> type
   using DBL_T = double; //!< scalar double type
   using DBLV_T = std::vector<DBL_T>; //!< vector<double> type
-  using DBLA_T = MArrayRank1<DBL_T>; //!< managed Rank-1 double array type
+  using DBLA_T = DArrayRank1<DBL_T>; //!< host+device Rank-1 double array
   using DBLRR_T = RaggedRight<DBL_T>; //!< RaggedRight<double> type
   using VEC3_T = Vec3; //!< scalar Vec3 type
   using VEC3V_T = std::vector<VEC3_T>; //!< vector<Vec3> type
-  using VEC3A_T = MArrayRank1<VEC3_T>; //!< managed Rank-1 Vec3 array type
+  using VEC3A_T = DArrayRank1<VEC3_T>; //!< host+device Rank-1 Vec3 array
   using VEC3RR_T = RaggedRight<VEC3_T>; //!< RaggedRight<Vec3> type
 };
 

@@ -15,14 +15,14 @@
   Read and write a mesh index map by name, whatever its storage type.
 
   Most index maps are INTV_T (std::vector<int>), but the corner maps have been
-  migrated to INTA_T (a managed Kokkos view in the default memory space) so
+  migrated to INTA_T (a DualView with a side in the default memory space) so
   that the gradient kernels can index them on the device.  Tests that walk the
   maps generically should go through these helpers rather than calling
   access_intv() directly, which throws std::bad_variant_access on a migrated
   map.
 
-  The INTA_T paths go via a host mirror, so these are host-callable regardless
-  of where the map lives.
+  The INTA_T paths go through the map's host side, so these are host-callable
+  regardless of where the map lives.
 */
 
 #ifndef UME_TEST_INDEX_MAP_ACCESS_HH
@@ -53,13 +53,12 @@ inline void set_index_map(Ume::Datastore &ds, char const *const name,
     return;
   }
   auto &map = ds.access_inta(name);
-  Kokkos::realloc(map, values.size());
+  Ume::array_realloc(map, values.size());
   if (values.empty())
     return;
-  auto host = Kokkos::create_mirror_view(HostSpace{}, map);
+  auto const host = Ume::host_overwrite(map);
   for (size_t i = 0; i < values.size(); ++i)
     host(i) = values[i];
-  Kokkos::deep_copy(map, host);
 }
 
 //! Return the index map `name` as a host-side vector

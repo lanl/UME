@@ -51,7 +51,7 @@ public:
   MAKE_DS_ACCESS(int, INT_T);
   //! Datastore accessors for vector<int>
   MAKE_DS_ACCESS(intv, INTV_T);
-  //! Datastore accessors for ArrayRank1<int>
+  //! Datastore accessors for DArrayRank1<int>
   MAKE_DS_ACCESS(inta, INTA_T);
   //! Datastore accessors for RaggedRight<int>
   MAKE_DS_ACCESS(intrr, INTRR_T);
@@ -59,7 +59,7 @@ public:
   MAKE_DS_ACCESS(dbl, DBL_T);
   //! Datastore accessors for vector<double>
   MAKE_DS_ACCESS(dblv, DBLV_T);
-  //! Datastore accessors for ArrayRank1<double>
+  //! Datastore accessors for DArrayRank1<double>
   MAKE_DS_ACCESS(dbla, DBLA_T);
   //! Datastore accessors for RaggedRight<double>
   MAKE_DS_ACCESS(dblrr, DBLRR_T);
@@ -67,7 +67,7 @@ public:
   MAKE_DS_ACCESS(vec3, VEC3_T);
   //! Datastore accessors for vector<Vec3>
   MAKE_DS_ACCESS(vec3v, VEC3V_T);
-  //! Datastore accessors for ArrayRank1<Vec3>
+  //! Datastore accessors for DArrayRank1<Vec3>
   MAKE_DS_ACCESS(vec3a, VEC3A_T);
   //! Datastore accessors for RaggedRight<Vec3>
   MAKE_DS_ACCESS(vec3rr, VEC3RR_T);

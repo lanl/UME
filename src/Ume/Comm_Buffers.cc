@@ -44,13 +44,11 @@ Buffers<T>::Buffers(Neighbors const &neighs) : remotes{neighs.size()} {
 }
 
 /* NOTE: both of these index the field element-wise on the host, so they go
-   through Ume::host_read() and Ume::host_field_of() rather than subscripting
-   the field directly.  Those are the identity for the std::vector field types;
-   for a view-backed field (DBLA_T) they give a host mirror, which aliases the
-   original only in a host-only build and is a real copy otherwise, under
-   CudaUVMSpace too.  Subscripting such a field directly would be a host
-   dereference of a device pointer in a build whose DefaultMemSpace is not
-   host-accessible. */
+   through Ume::host_read() and Ume::host_write(). Those are the identity for
+   the std::vector field types; for an array field (DBLA_T) they give its host
+   side, synced from the device side first if that is newer, and host_write()
+   marks the host side modified so that the device side is brought up to date
+   when a kernel next reads it. */
 template <class T> void Buffers<T>::pack(T const &field) {
   const size_t N = num_entries();
   base_type *buf = get_buf();
@@ -67,9 +65,9 @@ template <class T> void Buffers<T>::unpack(T &field, Op op) {
   const size_t N = num_entries();
   base_type const *buf = get_buf();
   size_t const *map = buf2ent();
-  /* Written through below, so the result has to be pushed back into `field`
-     at the end for the field types where it does not alias it. */
-  decltype(auto) h_field = Ume::host_field_of(field);
+  /* Only the exchanged entries are written, so the rest have to be current
+     on the host side too: host_write(), not host_overwrite(). */
+  decltype(auto) h_field = Ume::host_write(field);
 
   switch (op) {
   case Op::MAX: {
@@ -101,8 +99,6 @@ template <class T> void Buffers<T>::unpack(T &field, Op op) {
     }
   } break;
   }
-
-  Ume::host_field_writeback(field, h_field);
 }
 
 template class Buffers<DS_Types::INTV_T>;

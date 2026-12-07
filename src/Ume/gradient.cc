@@ -25,9 +25,9 @@ using VEC3_T = DS_Types::VEC3_T;
 
 void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
     VEC3V_T &zone_gradient, VEC3V_T &point_gradient) {
-  /* NOTE: m:c>z, m:c>p and corner_vol already live in the device memory
-     space, so they are handed to the kernels below directly rather than being
-     mirrored and copied. */
+  /* NOTE: m:c>z, m:c>p and corner_vol are array fields, so the kernels below
+     read their device sides directly; those are copied from the host side only
+     when it was modified since. */
   auto const c_to_z_map = Ume::device_read(mesh.ds->caccess_inta("m:c>z"));
   auto const c_to_p_map = Ume::device_read(mesh.ds->caccess_inta("m:c>p"));
   int const num_local_corners = mesh.corners.local_size();
@@ -187,7 +187,7 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
   DBLV_T point_volume(num_points, 0.0);
   point_gradient.assign(num_points, VEC3_T(0.0));
 
-  /* This routine runs on the host, so mirror the device-resident map and
+  /* This routine runs on the host, so read the host sides of the map and the
      corner volume. */
   auto const h_c_to_z_map = Ume::host_read(c_to_z_map);
   auto const h_corner_volume = Ume::host_read(corner_volume);
@@ -253,7 +253,7 @@ void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
 
   Kokkos::View<const short *, HostSpace> h_zone_type(
       zone_type.data(), zone_type.size());
-  /* This routine runs on the host, so mirror the device-resident map and
+  /* This routine runs on the host, so read the host sides of the map and the
      corner volume. */
   auto const h_corner_volume = Ume::host_read(corner_volume);
   auto const h_c_to_p_map = Ume::host_read(c_to_p_map);

@@ -478,10 +478,10 @@ void read_corners(std::istream &is, Corners &corners, const int kkcl,
   corners.resize(kkcl, kkcll, kkcgl);
   auto &p = corners.ds().access_inta("m:c>p");
   auto &z = corners.ds().access_inta("m:c>z");
-  /* These maps may live in a device memory space, which cannot be indexed
-     from the host. Fill host mirrors element-wise, then push them back. */
-  auto h_p = Kokkos::create_mirror_view(HostSpace{}, p);
-  auto h_z = Kokkos::create_mirror_view(HostSpace{}, z);
+  /* Filled element-wise on the host side; the device side is brought up to
+     date when a kernel next reads them. */
+  auto const h_p = Ume::host_write(p);
+  auto const h_z = Ume::host_write(z);
   for (int i = 0; i < kkcll; ++i) {
     idx = -1;
     is >> idx;
@@ -494,8 +494,6 @@ void read_corners(std::istream &is, Corners &corners, const int kkcl,
     --h_p(i);
     --h_z(i);
   }
-  Kokkos::deep_copy(p, h_p);
-  Kokkos::deep_copy(z, h_z);
   expect_line(is, "Ghost Corners");
   skip_line(is);
   for (int i = 0; i < kkcgl; ++i) {

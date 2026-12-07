@@ -88,10 +88,11 @@ NOTE: Three details of this stack are specific to it:
 NOTE: `DefaultMemSpace` resolves to `CudaUVMSpace` here, because Kokkos
 defines `KOKKOS_HAS_SHARED_SPACE` whenever CUDA is enabled (see
 `src/Ume/mem_exec_spaces.hh`), whatever `Kokkos_ENABLE_IMPL_CUDA_UNIFIED_MEMORY`
-is set to. The Datastore's array fields are therefore host-accessible, but a
-host mirror of one is still a real copy: `host_read()` asks for a
-`HostSpace` mirror, and Kokkos aliases a mirror only when the memory spaces
-are the same.
+is set to. The Datastore's array fields are `DualView`s, whose host side
+under `CudaUVMSpace` is the same managed allocation as the device side, so no
+copy is ever made between them; `host_read()` and the other host helpers fence
+before handing it out, since on this GPU (no `concurrentManagedAccess`) the
+host must not touch managed memory while a kernel is running.
 
 The discrete path is covered too, by a second configuration identical to the
 first but for `-DUME_DISCRETE_DEVICE_MEMORY=YES`, which puts `DefaultMemSpace`
