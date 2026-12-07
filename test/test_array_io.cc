@@ -29,6 +29,8 @@
 #include <utility>
 
 using INTA_T = Ume::DS_Types::INTA_T;
+using VEC3A_T = Ume::DS_Types::VEC3A_T;
+using Ume::Vec3;
 using INTV_T = Ume::DS_Types::INTV_T;
 using Types = Ume::DS_Types::Types;
 
@@ -66,9 +68,31 @@ void device_add(INTA_T &v, int const delta) {
       KOKKOS_LAMBDA(int const i) { d(i) += delta; });
 }
 
+//! The sum of every component of a Vec3 array field, by a device kernel
+double device_component_sum(VEC3A_T const &v) {
+  auto const d = Ume::device_read(v);
+  double sum = 0.0;
+  Kokkos::parallel_reduce(
+      "device_component_sum", Kokkos::RangePolicy<DevExecSpace>(0, d.extent(0)),
+      KOKKOS_LAMBDA(
+          int const i, double &s) { s += d(i)[0] + d(i)[1] + d(i)[2]; },
+      sum);
+  return sum;
+}
+
+//! Scale every element of a Vec3 array field, in a device kernel
+void device_scale(VEC3A_T &v, double const factor) {
+  auto const d = Ume::device_write(v);
+  Kokkos::parallel_for(
+      "device_scale", Kokkos::RangePolicy<DevExecSpace>(0, d.extent(0)),
+      KOKKOS_LAMBDA(int const i) { d(i) = d(i) * factor; });
+}
+
 } // namespace array_io_test
 
 using array_io_test::device_add;
+using array_io_test::device_component_sum;
+using array_io_test::device_scale;
 using array_io_test::device_sum;
 
 TEST_CASE("array round-trip", "[IO][INTA_T]") {
@@ -270,6 +294,31 @@ TEST_CASE("a field read from a stream reaches a device kernel",
   root->insert("arr", std::make_unique<Ume::DS_Entry>(Types::INTA));
   Ume::read_bin(iobuf, root->access_inta("arr"));
   REQUIRE(device_sum(root->caccess_inta("arr")) == 108);
+}
+
+TEST_CASE(
+    "a Vec3 array field goes from host to device and back", "[VEC3A_T][sync]") {
+  /* Vec3 is the first value type in a DualView that is not a scalar: its
+     subscripts and arithmetic run in the kernels as well as on the host. */
+  VEC3A_T v("v", 0);
+  Ume::array_realloc(v, 4);
+  {
+    auto const h = Ume::host_overwrite(v);
+    for (int i = 0; i < 4; ++i) {
+      double const x = static_cast<double>(i);
+      h(i) = Vec3({x, 2.0 * x, 3.0 * x});
+    }
+  }
+  REQUIRE(device_component_sum(std::as_const(v)) == 36.0); // 6 * (0+1+2+3)
+
+  device_scale(v, 2.0);
+  auto const h = Ume::host_read(std::as_const(v));
+  for (int i = 0; i < 4; ++i) {
+    double const x = static_cast<double>(i);
+    REQUIRE(h(i)[0] == 2.0 * x);
+    REQUIRE(h(i)[1] == 4.0 * x);
+    REQUIRE(h(i)[2] == 6.0 * x);
+  }
 }
 
 /*! array_resize must preserve the overlapping elements: scale_mesh grows a

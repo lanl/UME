@@ -50,7 +50,7 @@ public:
   //! Corner field variable: sum of area-weighted face normals
   class VAR_corner_csurf : public Entity_Field<Corners> {
   public:
-    explicit VAR_corner_csurf(Corners &c) : Entity_Field(Types::VEC3V, c) {}
+    explicit VAR_corner_csurf(Corners &c) : Entity_Field(Types::VEC3A, c) {}
 
   protected:
     bool init_() const override;

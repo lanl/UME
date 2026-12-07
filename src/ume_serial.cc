@@ -50,7 +50,7 @@ int main(int argc, char *argv[]) {
       ranks[0]->comm = &comm;
 
       [[maybe_unused]] auto const &test =
-          ranks[0]->ds->caccess_vec3v("corner_csurf");
+          ranks[0]->ds->caccess_vec3a("corner_csurf");
       [[maybe_unused]] auto const &test2 =
           ranks[0]->ds->caccess_vec3v("side_surz");
       [[maybe_unused]] auto const &test3 =
