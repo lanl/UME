@@ -242,7 +242,7 @@ void update_entity(Ume::DS_Types::INTA_T &map, const int iter_start,
     const int iter_end, const int delta) {
   auto h_map = Kokkos::create_mirror_view_and_copy(HostSpace{}, map);
   for (int e = iter_start; e < iter_end; ++e) {
-    h_map(e) = h_map(e - iter_start) + delta;
+    h_map(e) = offset_index(h_map(e - iter_start), delta);
   }
   Kokkos::deep_copy(map, h_map);
 }

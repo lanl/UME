@@ -20,12 +20,13 @@
   `write` makes a single-rank mesh with every entity, iotas included, whose
   masks, communication types, subsets and index maps all hold values a copy
   can be told apart from a zero fill by, and with the sentinel -1 in `m:f>z2`
-  (a boundary face) and `m:s>s5` (a side with no neighbor).  The entity counts
-  differ, so that an index map offset by the wrong entity's count shows.  The
-  connectivity is consistent only as far as every index is in range: no kernel
-  runs on it.  `--numpe` records that many ranks in the header, and
-  `--ghost-zone` adds one ghost zone; the scale_mesh tests use those to see a
-  mesh refused.
+  (a boundary face), `m:s>s5` (a side with no neighbor) and `m:c>z`, so that
+  a map stored as a view (INTA_T) is covered as well as a std::vector one.
+  The entity counts differ, so that an index map offset by the wrong entity's
+  count shows.  The connectivity is consistent only as far as every index is
+  in range: no kernel runs on it.  `--numpe` records that many ranks in the
+  header, and `--ghost-zone` adds one ghost zone; the scale_mesh tests use
+  those to see a mesh refused.
 
   `print` writes the entity data of any mesh, one line per array: each
   entity's sizes, `mask`, `comm_type` and subsets, then each index map.  The
@@ -141,7 +142,7 @@ int write_mesh(
       {"m:s>s4", {1, 0}},
       {"m:s>s5", {1, -1}},
       {"m:c>p", {0, 1}},
-      {"m:c>z", {0, 1}},
+      {"m:c>z", {0, -1}},
       {"m:a>z", {1}},
       {"m:a>f", {2}},
       {"m:a>p", {1}},

@@ -414,7 +414,8 @@ target_compile_definitions(entity_mesh PRIVATE ${COMMON_COMPILE_DEFINITIONS})
 # copied half had mask 0, which every kernel skips, and no subsets, and the
 # offset turned each sentinel into the original's last entity: a boundary
 # face's missing second zone, `m:f>z2 == -1`, became a zone of the original.
-# The expected lines are entity_mesh's mesh doubled along x by hand.  The
+# The view-backed (INTA_T) maps had their own copy of that offset, without the
+# sentinel check, which the -1 in `m:c>z` shows.  The expected lines are entity_mesh's mesh doubled along x by hand.  The
 # output is removed before the stitch, as for the point meshes above.
 set(_entity_lines
   "points lsize 4 size 4"
@@ -458,7 +459,7 @@ set(_entity_lines
   "m:s>s4: 1 0 3 2"
   "m:s>s5: 1 -1 3 -1"
   "m:c>p: 0 1 2 3"
-  "m:c>z: 0 1 2 3"
+  "m:c>z: 0 -1 2 -1"
   "m:a>z: 1 3"
   "m:a>f: 2 5"
   "m:a>p: 1 3"
