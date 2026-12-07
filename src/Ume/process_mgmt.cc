@@ -164,9 +164,16 @@ void initialize(int &argc, char *argv[]) {
 
     GetMemPool().IsPoolEnabled() = true;
 
-    /* Set pool defaults if environment variables are not set */
+    /* Set pool defaults if environment variables are not set.  The pool lives
+       in DefaultMemSpace, which on a GPU is device memory that is reserved in
+       full here, once per rank: several ranks sharing one GPU each take this
+       much of it, whether or not anything claims from the pool.  At the 8000
+       MB this used to be, four ranks asked for 32 GB of a 12 GB GPU, which
+       WSL2 pages out to the host rather than refusing, running ume_mpi 20 to
+       80 times slower.  MEMORY_POOL_SIZE_MB sets a larger pool where one is
+       needed. */
     constexpr unsigned blockSizeBytes = 128;
-    constexpr size_t defaultSizeMB = 8000;
+    constexpr size_t defaultSizeMB = 1024;
     constexpr size_t bytesPerMB = 1024 * 1024;
 
     const size_t poolSizeMB =

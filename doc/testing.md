@@ -85,33 +85,31 @@ NOTE: Three details of this stack are specific to it:
   rejects g++ newer than 15, and 15.3.1 trips that check even though 15 is
   nominally supported.
 
-NOTE: `DefaultMemSpace` resolves to `CudaUVMSpace` here, because Kokkos
-defines `KOKKOS_HAS_SHARED_SPACE` whenever CUDA is enabled (see
-`src/Ume/mem_exec_spaces.hh`), whatever `Kokkos_ENABLE_IMPL_CUDA_UNIFIED_MEMORY`
-is set to. The Datastore's array fields are `DualView`s, whose host side
-under `CudaUVMSpace` is the same managed allocation as the device side, so no
-copy is ever made between them; `host_read()` and the other host helpers fence
-before handing it out, since on this GPU (no `concurrentManagedAccess`) the
-host must not touch managed memory while a kernel is running.
+NOTE: `DefaultMemSpace` is `CudaSpace` by default, and `CudaUVMSpace` with
+`-DUME_DISCRETE_DEVICE_MEMORY=NO`; Kokkos defines `KOKKOS_HAS_SHARED_SPACE`
+whenever CUDA is enabled, whatever `Kokkos_ENABLE_IMPL_CUDA_UNIFIED_MEMORY` is
+set to, so that option is what decides (see `src/Ume/mem_exec_spaces.hh`; a
+test checks that it took effect). Both are covered on this stack, and a
+change to how fields move between host and device has to pass in both:
 
-The discrete path is covered too, by a second configuration identical to the
-first but for `-DUME_DISCRETE_DEVICE_MEMORY=YES`, which puts `DefaultMemSpace`
-in `CudaSpace` (a test checks that it took effect). It is the only
-configuration that shows a missing copy between host and device: a host-only
-build and `CudaUVMSpace` each keep a field in one allocation that both sides
-can reach, while under `CudaSpace` the forgotten copy leaves one side stale,
-or the host dereferencing a device pointer. A change to how fields move
-between host and device has to pass there as well.
+- `CudaSpace` is the only configuration that shows a missing copy between
+  host and device. The Datastore's array fields are `DualView`s; a host-only
+  build and `CudaUVMSpace` each keep a field's two sides in one allocation
+  both can reach, while under `CudaSpace` a forgotten mark or sync leaves one
+  side stale, or the host dereferencing a device pointer.
+- Under `CudaUVMSpace` a field's host side is managed memory, so no copy is
+  ever made, and `host_read()` and the other host helpers fence before handing
+  it out: on this GPU (no `concurrentManagedAccess`) the host must not touch
+  managed memory while a kernel is running.
 
-Under `CudaSpace`, set `MEMORY_POOL_SIZE_MB` when running more than one rank
-on this GPU. `Ume::initialize()` reserves an 8000 MB memory pool per rank in
-`DefaultMemSpace`; in `CudaUVMSpace` that costs nothing until it is touched,
-but in `CudaSpace` it is device memory, and four ranks ask for 32 GB of a
-12 GB GPU. WSL2 does not refuse the oversubscription; it pages device memory
-out to the host, and `ume_mpi` on the four-rank AggAdv mesh ran 20 to 80
-times slower (16 s rather than 0.1 s for `gradzatz`). With
-`MEMORY_POOL_SIZE_MB=512` it ran as fast as under `CudaUVMSpace` or faster,
-with output identical to it.
+The memory pool that `Ume::initialize()` reserves in `DefaultMemSpace` is
+device memory under `CudaSpace`, reserved in full once per rank. It defaulted
+to 8000 MB, so four ranks asked for 32 GB of this 12 GB GPU; WSL2 does not
+refuse the oversubscription but pages device memory out to the host, and
+`ume_mpi` on the four-rank AggAdv mesh ran 20 to 80 times slower (16 s rather
+than 0.1 s for `gradzatz`). The default is now 1024 MB, and
+`MEMORY_POOL_SIZE_MB` sets another size; at 512 MB the four-rank run was as
+fast as under `CudaUVMSpace` or faster, with identical output.
 
 ## aarch64
 

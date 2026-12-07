@@ -28,15 +28,17 @@ if (UME_SERIAL)
   message(STATUS "Using the Kokkos::Serial backend.")
 endif()
 
-# Build option to keep CUDA allocations in discrete device memory (CudaSpace)
-# rather than in CudaUVMSpace.  Kokkos defines KOKKOS_HAS_SHARED_SPACE whenever
-# CUDA is enabled, so without this there is no way to build against discrete
-# memory, the only CUDA configuration in which a host read of device data that
-# was never copied back goes wrong.  Set here for the same reason as
-# UME_SERIAL: it changes DefaultMemSpace in mem_exec_spaces.hh.  It has no
-# effect without CUDA.
+# Build option to keep CUDA allocations in discrete device memory (CudaSpace),
+# the default, rather than in CudaUVMSpace.  The Datastore's array fields are
+# DualViews, which copy between their host and device sides only when one is
+# stale, so unified memory buys them nothing; it costs page migration, and on
+# a GPU without concurrentManagedAccess the host must not touch it while a
+# kernel runs.  Kokkos defines KOKKOS_HAS_SHARED_SPACE whenever CUDA is
+# enabled, so this option, not Kokkos, is what decides.  Set here for the same
+# reason as UME_SERIAL: it changes DefaultMemSpace in mem_exec_spaces.hh.  It
+# has no effect without CUDA.
 option(UME_DISCRETE_DEVICE_MEMORY
-  "Keep CUDA allocations in CudaSpace rather than CudaUVMSpace")
+  "Keep CUDA allocations in CudaSpace rather than CudaUVMSpace" ON)
 if (UME_DISCRETE_DEVICE_MEMORY)
   add_compile_definitions(UME_DISCRETE_DEVICE_MEMORY)
   message(STATUS "Using discrete device memory (CudaSpace) under CUDA.")

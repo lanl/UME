@@ -20,8 +20,9 @@
  *   The default memory space used for scratch array allocations is always
  * non-page-migrating device memory in the HIP GPU and SYCL GPU programming
  * environments. The default memory space used in the CUDA programming
- * environment is the unified virtual memory space CudaUVMSpace, unless the
- * UME_DISCRETE_DEVICE_MEMORY build option selects CudaSpace. This is because
+ * environment is the discrete device memory space CudaSpace as well, unless the
+ * UME_DISCRETE_DEVICE_MEMORY build option is turned off, which selects the
+ * unified virtual memory space CudaUVMSpace. Discrete memory is used because
  * the page-migrating memory spaces HIPManagedSpace and SYCLSharedUSMSpace
  * suffer severe performance degradation unless the XNACK feature is enabled.
  * There is an enormous amount of prerequisites at the hardware and software
