@@ -45,10 +45,10 @@ Buffers<T>::Buffers(Neighbors const &neighs) : remotes{neighs.size()} {
 
 /* NOTE: both of these index the field element-wise on the host, so they go
    through Ume::host_read() and Ume::host_write(). Those are the identity for
-   the std::vector field types; for an array field (DBLA_T) they give its host
-   side, synced from the device side first if that is newer, and host_write()
-   marks the host side modified so that the device side is brought up to date
-   when a kernel next reads it. */
+   the std::vector field types; for an array field (DBLA_T, VEC3A_T) they give
+   its host side, synced from the device side first if that is newer, and
+   host_write() marks the host side modified so that the device side is
+   brought up to date when a kernel next reads it. */
 template <class T> void Buffers<T>::pack(T const &field) {
   const size_t N = num_entries();
   base_type *buf = get_buf();
@@ -104,6 +104,7 @@ template <class T> void Buffers<T>::unpack(T &field, Op op) {
 template class Buffers<DS_Types::INTV_T>;
 template class Buffers<DS_Types::DBLV_T>;
 template class Buffers<DS_Types::DBLA_T>;
+template class Buffers<DS_Types::VEC3A_T>;
 template class Buffers<DS_Types::VEC3V_T>;
 
 } // namespace Comm

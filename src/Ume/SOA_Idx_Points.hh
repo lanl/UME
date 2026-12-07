@@ -54,7 +54,7 @@ struct Points : public Entity {
   //! Point field variable: sum of adjacent VAR_side_surz
   class VAR_point_norm : public Entity_Field<Points> {
   public:
-    explicit VAR_point_norm(Points &p) : Entity_Field(Types::VEC3V, p) {}
+    explicit VAR_point_norm(Points &p) : Entity_Field(Types::VEC3A, p) {}
 
   protected:
     bool init_() const override;

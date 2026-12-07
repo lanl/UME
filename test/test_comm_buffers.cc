@@ -217,6 +217,7 @@ TEST_CASE("comm MPI: exchange with empty remotes and map virtual ranks",
     check_exchange_with_self<DS_Types::DBLV_T>(comm, neighs);
     check_exchange_with_self<DS_Types::DBLA_T>(comm, neighs);
     check_exchange_with_self<DS_Types::VEC3V_T>(comm, neighs);
+    check_exchange_with_self<DS_Types::VEC3A_T>(comm, neighs);
   }
 
   /* Every rank contributes one int to the virtual-to-real map.  On one rank

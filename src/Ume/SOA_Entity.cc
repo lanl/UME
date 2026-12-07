@@ -188,6 +188,11 @@ template void Entity::gather<DS_Types::VEC3V_T>(
 template void Entity::scatter<DS_Types::VEC3V_T>(DS_Types::VEC3V_T &field);
 template void Entity::gathscat<DS_Types::VEC3V_T>(
     Comm::Op const op, DS_Types::VEC3V_T &field);
+template void Entity::gather<DS_Types::VEC3A_T>(
+    Comm::Op const op, DS_Types::VEC3A_T &field);
+template void Entity::scatter<DS_Types::VEC3A_T>(DS_Types::VEC3A_T &field);
+template void Entity::gathscat<DS_Types::VEC3A_T>(
+    Comm::Op const op, DS_Types::VEC3A_T &field);
 
 } // namespace SOA_Idx
 } // namespace Ume

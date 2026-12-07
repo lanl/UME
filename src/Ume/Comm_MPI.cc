@@ -122,6 +122,11 @@ void MPI::exchange(Buffers<DS_Types::VEC3V_T> const &sends,
     Buffers<DS_Types::VEC3V_T> &recvs) {
   exchange_impl(*this, sends, recvs);
 }
+void MPI::exchange(Buffers<DS_Types::VEC3A_T> const &sends,
+    Buffers<DS_Types::VEC3A_T> &recvs) {
+  /* As for DBLA_T: the buffers are host std::vectors of base_type. */
+  exchange_impl(*this, sends, recvs);
+}
 
 int MPI::stop() {
   MPI_Finalize();

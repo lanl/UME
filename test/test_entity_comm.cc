@@ -50,6 +50,10 @@ public:
       Buffers<DS_Types::VEC3V_T> &recvs) override {
     deliver(sends, recvs);
   }
+  void exchange(Buffers<DS_Types::VEC3A_T> const &sends,
+      Buffers<DS_Types::VEC3A_T> &recvs) override {
+    deliver(sends, recvs);
+  }
   bool does_exchanges() const override { return true; }
   int stop() override { return 0; }
 
@@ -61,7 +65,7 @@ private:
   }
 };
 
-/*! Implements the three exchanges and stop() but does not state whether it
+/*! Implements the exchanges and stop() but does not state whether it
     exchanges. Were does_exchanges() defaulted to false, this would compile and
     every gather, scatter and gathscat through it would be a silent no-op. */
 class Unstated_Transport : public Transport {
@@ -74,6 +78,8 @@ public:
       Buffers<DS_Types::DBLA_T> & /*recvs*/) override {}
   void exchange(Buffers<DS_Types::VEC3V_T> const & /*sends*/,
       Buffers<DS_Types::VEC3V_T> & /*recvs*/) override {}
+  void exchange(Buffers<DS_Types::VEC3A_T> const & /*sends*/,
+      Buffers<DS_Types::VEC3A_T> & /*recvs*/) override {}
   int stop() override { return 0; }
 };
 
@@ -89,7 +95,7 @@ static_assert(!std::is_abstract_v<Stated_Transport>);
 
 /*! Implements the exchange for one field type and nothing else. Transport is
     a virtual base so that Exchanges_For can combine these into one transport
-    with any subset of the three exchanges. */
+    with any subset of the exchanges. */
 template <class Field> class Exchange_Of : public virtual Transport {
 public:
   void exchange(
@@ -107,19 +113,22 @@ public:
   int stop() override { return 0; }
 };
 
-// Every transport implements all four exchanges; none has a default.
+// Every transport implements all five exchanges; none has a default.
 static_assert(std::is_abstract_v<Exchanges_For<DS_Types::DBLV_T,
-        DS_Types::DBLA_T, DS_Types::VEC3V_T>>);
+        DS_Types::DBLA_T, DS_Types::VEC3V_T, DS_Types::VEC3A_T>>);
 static_assert(std::is_abstract_v<Exchanges_For<DS_Types::INTV_T,
-        DS_Types::DBLA_T, DS_Types::VEC3V_T>>);
+        DS_Types::DBLA_T, DS_Types::VEC3V_T, DS_Types::VEC3A_T>>);
 static_assert(std::is_abstract_v<Exchanges_For<DS_Types::INTV_T,
-        DS_Types::DBLV_T, DS_Types::VEC3V_T>>);
+        DS_Types::DBLV_T, DS_Types::VEC3V_T, DS_Types::VEC3A_T>>);
 static_assert(std::is_abstract_v<Exchanges_For<DS_Types::INTV_T,
-        DS_Types::DBLV_T, DS_Types::DBLA_T>>);
+        DS_Types::DBLV_T, DS_Types::DBLA_T, DS_Types::VEC3A_T>>);
+static_assert(std::is_abstract_v<Exchanges_For<DS_Types::INTV_T,
+        DS_Types::DBLV_T, DS_Types::DBLA_T, DS_Types::VEC3V_T>>);
 /* Positive control: each transport above differs from this one only by the
    field type it leaves out. */
-static_assert(!std::is_abstract_v<Exchanges_For<DS_Types::INTV_T,
-    DS_Types::DBLV_T, DS_Types::DBLA_T, DS_Types::VEC3V_T>>);
+static_assert(
+    !std::is_abstract_v<Exchanges_For<DS_Types::INTV_T, DS_Types::DBLV_T,
+        DS_Types::DBLA_T, DS_Types::VEC3V_T, DS_Types::VEC3A_T>>);
 
 enum class Kind { gather, scatter, gathscat };
 constexpr std::array kinds{Kind::gather, Kind::scatter, Kind::gathscat};
@@ -190,7 +199,7 @@ template <class Field> Field communicate(Transport &comm, Kind const kind) {
 TEMPLATE_TEST_CASE("entity comm: a transport that does not exchange leaves "
                    "the field alone",
     "[comm]", DS_Types::INTV_T, DS_Types::DBLV_T, DS_Types::DBLA_T,
-    DS_Types::VEC3V_T) {
+    DS_Types::VEC3V_T, DS_Types::VEC3A_T) {
   using Field = TestType;
   /* Dummy_Transport's exchange is a no-op, so a scatter used to unpack a
      zero-filled receive buffer over every copy, and a gather the same over
