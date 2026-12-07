@@ -184,8 +184,7 @@ TEST_CASE("an empty mesh can still derive its variables", "[mesh]") {
   for (Ume::SOA_Idx::Entity *e : entities)
     e->resize(0, 0, 0);
 
-  for (char const *name :
-      {"zcoord", "fcoord", "ecoord", "side_surf", "side_surz"})
+  for (char const *name : {"zcoord", "fcoord", "ecoord", "side_surf"})
     CHECK(mesh.ds->caccess_vec3v(name).empty());
   CHECK(mesh.ds->caccess_dblv("side_vol").empty());
   /* The array fields are DualViews, which have extent() rather than
@@ -193,6 +192,7 @@ TEST_CASE("an empty mesh can still derive its variables", "[mesh]") {
   CHECK(mesh.ds->caccess_dbla("corner_vol").extent(0) == 0);
   CHECK(mesh.ds->caccess_vec3a("corner_csurf").extent(0) == 0);
   CHECK(mesh.ds->caccess_vec3a("point_norm").extent(0) == 0);
+  CHECK(mesh.ds->caccess_vec3a("side_surz").extent(0) == 0);
   /* The ragged derivations index their accumulators with `at()`, so all they
      have to do here is not throw -- there are no rows to look at. */
   for (char const *name :
@@ -325,7 +325,7 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
   /* The single-threaded reference: the first zone's sides of each face that
      this rank owns.  It reads the same side_surz the kernel does, so it holds
      whatever the face centers came out as. */
-  auto const &surz = mesh.ds->caccess_vec3v("side_surz");
+  auto const surz = Ume::host_read(mesh.ds->caccess_vec3a("side_surz"));
   Ume::DS_Types::DBLV_T reference(nface, 0.0);
   int degenerate = 0;
   for (int f = 0; f < nface; ++f) {

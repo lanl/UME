@@ -27,7 +27,9 @@ void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
   auto const &face_comm_type = mesh.faces.comm_type;
   auto const &s_to_f_map = mesh.ds->caccess_intv("m:s>f");
   auto const &s_to_s2_map = mesh.ds->caccess_intv("m:s>s2");
-  auto const &surz = mesh.ds->caccess_vec3v("side_surz");
+  /* side_surz is an array field, so the kernel reads its device side
+     directly, copied from the host side only when that was modified since. */
+  auto const surz = Ume::device_read(mesh.ds->caccess_vec3a("side_surz"));
 
   int const sl = mesh.sides.local_size();
 
@@ -39,7 +41,6 @@ void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
       s_to_f_map.data(), s_to_f_map.size());
   Kokkos::View<const int *, HostSpace> h_s_to_s2_map(
       s_to_s2_map.data(), s_to_s2_map.size());
-  Kokkos::View<const Vec3 *, HostSpace> h_surz(surz.data(), surz.size());
   Kokkos::View<const short *, HostSpace> h_side_type(
       side_type.data(), side_type.size());
   Kokkos::View<const int *, HostSpace> h_face_comm_type(
@@ -51,7 +52,6 @@ void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_s_to_f_map);
   auto d_s_to_s2_map =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_s_to_s2_map);
-  auto d_surz = Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_surz);
   auto d_side_type =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_side_type);
   auto d_face_comm_type =
@@ -69,7 +69,7 @@ void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
         if (d_side_type(s) >= 1 && (s <= s2 || d_side_type(s2) < 1)) {
           int const f = d_s_to_f_map(s);
           if (d_face_comm_type(f) < 3) { // Internal or master face
-            double const side_area = vectormag(d_surz(s)); // Flat area
+            double const side_area = vectormag(surz(s)); // Flat area
             ume_atomic_add(&d_face_area(f), side_area);
           }
         }

@@ -171,11 +171,16 @@ bool Sides::VAR_side_surz::init_() const {
   auto const &px = caccess_vec3v("pcoord");
 
   auto const &smask{sides().mask};
-  auto &side_surz = mydata_vec3v();
-  side_surz.assign(sll, VEC3_T(0.0)); //
+  auto &side_surz = mydata_vec3a();
+  /* realloc rather than array_resize: every element is about to be written. */
+  Ume::array_realloc(side_surz, sll);
 
-  Kokkos::View<Vec3 *, HostSpace> h_side_surz_k(
-      side_surz.data(), side_surz.size());
+  /* This kernel runs on the host, so write the host side, zeroed here first:
+     the loop sets only the local sides, and array_realloc() to the extent it
+     already had zeroes only the device side.  The device side is brought up
+     to date when a kernel next reads it. */
+  auto const h_side_surz_k = Ume::host_overwrite(side_surz);
+  Kokkos::deep_copy(h_side_surz_k, VEC3_T(0.0));
   Kokkos::View<const Vec3 *, HostSpace> h_fx(fx.data(), fx.size());
   Kokkos::View<const Vec3 *, HostSpace> h_px(px.data(), px.size());
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());

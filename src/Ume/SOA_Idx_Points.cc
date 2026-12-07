@@ -88,7 +88,7 @@ bool Points::VAR_point_norm::init_() const {
   auto const &s2s2{caccess_intv("m:s>s2")};
   auto const &s2p1{caccess_intv("m:s>p1")};
   auto const &s2p2{caccess_intv("m:s>p2")};
-  auto const &side_surz{caccess_vec3v("side_surz")};
+  auto const &side_surz{caccess_vec3a("side_surz")};
   auto const &smask{sides().mask};
   auto const &pmask{points().mask};
   auto &point_norm = mydata_vec3a();
@@ -103,8 +103,7 @@ bool Points::VAR_point_norm::init_() const {
      reads it. */
   auto const h_point_norm_k = Ume::host_overwrite(point_norm);
   Kokkos::deep_copy(h_point_norm_k, Vec3(0.0));
-  Kokkos::View<const Vec3 *, HostSpace> h_side_surz(
-      side_surz.data(), side_surz.size());
+  auto const h_side_surz = Ume::host_read(side_surz);
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
   Kokkos::View<const int *, HostSpace> h_s2p2(s2p2.data(), s2p2.size());
   Kokkos::View<const int *, HostSpace> h_s2s2(s2s2.data(), s2s2.size());

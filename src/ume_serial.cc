@@ -52,7 +52,7 @@ int main(int argc, char *argv[]) {
       [[maybe_unused]] auto const &test =
           ranks[0]->ds->caccess_vec3a("corner_csurf");
       [[maybe_unused]] auto const &test2 =
-          ranks[0]->ds->caccess_vec3v("side_surz");
+          ranks[0]->ds->caccess_vec3a("side_surz");
       [[maybe_unused]] auto const &test3 =
           ranks[0]->ds->caccess_vec3a("point_norm");
     }
