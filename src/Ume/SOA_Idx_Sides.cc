@@ -35,7 +35,7 @@ Sides::Sides(Mesh *mesh) : Entity{mesh} {
   ds().insert("m:s>c2", std::make_unique<Ume::DS_Entry>(Types::INTV));
   /* The indices of the sides adjacent to this one.  Note that one of these
      will belong to another zone. */
-  ds().insert("m:s>s2", std::make_unique<Ume::DS_Entry>(Types::INTV));
+  ds().insert("m:s>s2", std::make_unique<Ume::DS_Entry>(Types::INTA));
   ds().insert("m:s>s3", std::make_unique<Ume::DS_Entry>(Types::INTV));
   ds().insert("m:s>s4", std::make_unique<Ume::DS_Entry>(Types::INTV));
   ds().insert("m:s>s5", std::make_unique<Ume::DS_Entry>(Types::INTV));
@@ -54,7 +54,7 @@ void Sides::write(std::ostream &os) const {
   IAWRITE("m:s>f");
   IVWRITE("m:s>c1");
   IVWRITE("m:s>c2");
-  IVWRITE("m:s>s2");
+  IAWRITE("m:s>s2");
   IVWRITE("m:s>s3");
   IVWRITE("m:s>s4");
   IVWRITE("m:s>s5");
@@ -71,7 +71,7 @@ void Sides::read(std::istream &is) {
   IAREAD("m:s>f");
   IVREAD("m:s>c1");
   IVREAD("m:s>c2");
-  IVREAD("m:s>s2");
+  IAREAD("m:s>s2");
   IVREAD("m:s>s3");
   IVREAD("m:s>s4");
   IVREAD("m:s>s5");
@@ -80,7 +80,7 @@ void Sides::read(std::istream &is) {
 bool Sides::operator==(Sides const &rhs) const {
   return (Entity::operator==(rhs) && EQOP("m:s>z") && EQOP("m:s>p1") &&
       EQOP("m:s>p2") && EQOP("m:s>e") && IAEQOP("m:s>f") && EQOP("m:s>c1") &&
-      EQOP("m:s>c2") && EQOP("m:s>s2") && EQOP("m:s>s3") && EQOP("m:s>s4") &&
+      EQOP("m:s>c2") && IAEQOP("m:s>s2") && EQOP("m:s>s3") && EQOP("m:s>s4") &&
       EQOP("m:s>s5"));
 }
 
@@ -93,7 +93,7 @@ void Sides::resize(int const local, int const total, int const ghost) {
   ARESIZE("m:s>f", total);
   RESIZE("m:s>c1", total);
   RESIZE("m:s>c2", total);
-  RESIZE("m:s>s2", total);
+  ARESIZE("m:s>s2", total);
   RESIZE("m:s>s3", total);
   RESIZE("m:s>s4", total);
   RESIZE("m:s>s5", total);

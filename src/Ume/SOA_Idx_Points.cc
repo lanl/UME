@@ -85,7 +85,7 @@ bool Points::VAR_point_norm::init_() const {
   int const pll = points().size();
   int const pl = points().local_size();
   int const sl = sides().local_size();
-  auto const &s2s2{caccess_intv("m:s>s2")};
+  auto const &s2s2{caccess_inta("m:s>s2")};
   auto const &s2p1{caccess_intv("m:s>p1")};
   auto const &s2p2{caccess_intv("m:s>p2")};
   auto const &side_surz{caccess_vec3a("side_surz")};
@@ -106,7 +106,7 @@ bool Points::VAR_point_norm::init_() const {
   auto const h_side_surz = Ume::host_read(side_surz);
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
   Kokkos::View<const int *, HostSpace> h_s2p2(s2p2.data(), s2p2.size());
-  Kokkos::View<const int *, HostSpace> h_s2s2(s2s2.data(), s2s2.size());
+  auto const h_s2s2 = Ume::host_read(s2s2);
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
   Kokkos::View<const short *, HostSpace> h_pmask(pmask.data(), pmask.size());
 

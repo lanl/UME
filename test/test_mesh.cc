@@ -300,12 +300,11 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
   std::vector<int> side_of_slot(nside);
   std::iota(side_of_slot.begin(), side_of_slot.end(), 0);
   std::shuffle(side_of_slot.begin(), side_of_slot.end(), std::mt19937{8});
-  /* m:s>f is an array field, so it is built here and stored through the
-     helper below; the other side maps are filled in place. */
-  Ume::DS_Types::INTV_T s_to_f(nside);
+  /* m:s>f and m:s>s2 are array fields, so they are built here and stored
+     through the helper below; the other side maps are filled in place. */
+  Ume::DS_Types::INTV_T s_to_f(nside), s_to_s2(nside);
   auto &s_to_p1 = mesh.ds->access_intv("m:s>p1");
   auto &s_to_p2 = mesh.ds->access_intv("m:s>p2");
-  auto &s_to_s2 = mesh.ds->access_intv("m:s>s2");
   for (int f = 0; f < nface; ++f) {
     for (int k = 0; k < sides_per_zone; ++k) {
       int const s = side_of_slot[2 * sides_per_zone * f + k];
@@ -324,6 +323,7 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
     }
   }
   Ume::Test::set_index_map(*mesh.ds, "m:s>f", s_to_f);
+  Ume::Test::set_index_map(*mesh.ds, "m:s>s2", s_to_s2);
 
   /* The single-threaded reference: the first zone's sides of each face that
      this rank owns.  It reads the same side_surz the kernel does, so it holds
