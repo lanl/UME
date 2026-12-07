@@ -136,8 +136,11 @@ template <typename V>
 concept Rank1View = Kokkos::is_view_v<V> && (V::rank() == 1);
 
 //! Return a host-accessible, readable mirror of a Rank-1 view
-/*! When the view already lives in a host-accessible space this aliases the
-    original rather than copying. */
+/*! This aliases the original only when the view already lives in HostSpace,
+    as in a host-only build. Kokkos aliases a mirror only when the memory
+    spaces are the same, so a view in any other space -- CudaUVMSpace
+    included, host-accessible as it is -- is copied into a new HostSpace
+    allocation on every call. */
 template <Rank1View V> inline auto host_mirror_of(V const &v) {
   return Kokkos::create_mirror_view_and_copy(HostSpace{}, v);
 }
@@ -148,9 +151,9 @@ template <Rank1View V> inline auto host_mirror_of(V const &v) {
     host and is generic over the field type, such as Comm::Buffers<T>.
 
     NOTE: for a view this returns a mirror *by value*, which aliases the
-    original where host and device memory are shared (as under CudaUVMSpace)
-    and is a distinct copy otherwise. Callers that write through the result
-    therefore have to copy it back; see host_field_writeback(). */
+    original only in a host-only build and is a distinct copy otherwise (see
+    host_mirror_of()). Callers that write through the result therefore have
+    to copy it back; see host_field_writeback(). */
 template <typename F> decltype(auto) host_field_of(F const &field) {
   if constexpr (Rank1View<F>)
     return host_mirror_of(field);
@@ -168,7 +171,8 @@ template <typename F> decltype(auto) host_field_of(F &field) {
 
 //! Copy a host field returned by host_field_of() back into a view field
 /*! A no-op for the std::vector types, which host_field_of() aliases, and
-    where `host` aliases `field` the deep_copy is itself a no-op. */
+    where `host` aliases `field` (a host-only build) the deep_copy is itself a
+    no-op. */
 template <typename F, typename H>
 void host_field_writeback(F &field, H const &host) {
   if constexpr (Rank1View<F>)
@@ -228,8 +232,8 @@ template <Rank1View V> void read_bin(std::istream &is, V &data) {
   Kokkos::realloc(data, len);
   if (len > 0) {
     /* Read into a host mirror, then push it back to the view's space. The
-       mirror aliases `data` when that is already host-accessible, in which
-       case the deep_copy is a no-op. */
+       mirror aliases `data` when that is already in HostSpace, in which case
+       the deep_copy is a no-op. */
     auto h = Kokkos::create_mirror_view(HostSpace{}, data);
     is.read(reinterpret_cast<char *>(h.data()),
         static_cast<std::streamsize>(sizeof(T) * len));

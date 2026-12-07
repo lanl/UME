@@ -46,10 +46,10 @@ Buffers<T>::Buffers(Neighbors const &neighs) : remotes{neighs.size()} {
 /* NOTE: both of these index the field element-wise on the host, so they go
    through Ume::host_field_of() rather than subscripting the field directly.
    That is the identity for the std::vector field types; for a view-backed
-   field (DBLA_T) it is a host mirror, which aliases the original where host
-   and device memory are shared and is a real copy otherwise. Subscripting
-   such a field directly would be a host dereference of a device pointer in a
-   build whose DefaultMemSpace is not host-accessible. */
+   field (DBLA_T) it is a host mirror, which aliases the original only in a
+   host-only build and is a real copy otherwise, under CudaUVMSpace too.
+   Subscripting such a field directly would be a host dereference of a device
+   pointer in a build whose DefaultMemSpace is not host-accessible. */
 template <class T> void Buffers<T>::pack(T const &field) {
   const size_t N = num_entries();
   base_type *buf = get_buf();

@@ -77,8 +77,8 @@ bool Corners::VAR_corner_vol::init_() const {
   Kokkos::View<const int *, HostSpace> h_s2c2(s2c2.data(), s2c2.size());
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
   /* This kernel runs on the host, so accumulate into a host mirror and push it
-     back. The mirror aliases corner_vol where host and device memory are
-     shared, in which case the deep_copy below is a no-op. */
+     back. The mirror aliases corner_vol only when that is already in
+     HostSpace, in which case the deep_copy below is a no-op. */
   auto h_corner_vol = Kokkos::create_mirror_view(HostSpace{}, corner_vol);
   Kokkos::deep_copy(h_corner_vol, 0.0);
   Kokkos::View<const double *, HostSpace> h_side_vol(
