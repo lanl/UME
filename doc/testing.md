@@ -91,8 +91,26 @@ defines `KOKKOS_HAS_SHARED_SPACE` whenever CUDA is enabled (see
 is set to. The Datastore's array fields are therefore host-accessible, but a
 host mirror of one is still a real copy: `host_read()` asks for a
 `HostSpace` mirror, and Kokkos aliases a mirror only when the memory spaces
-are the same. Discrete `CudaSpace` fields cannot be selected yet, so that path
-is not covered by this entry.
+are the same.
+
+The discrete path is covered too, by a second configuration identical to the
+first but for `-DUME_DISCRETE_DEVICE_MEMORY=YES`, which puts `DefaultMemSpace`
+in `CudaSpace` (a test checks that it took effect). It is the only
+configuration that shows a missing copy between host and device: a host-only
+build and `CudaUVMSpace` each keep a field in one allocation that both sides
+can reach, while under `CudaSpace` the forgotten copy leaves one side stale,
+or the host dereferencing a device pointer. A change to how fields move
+between host and device has to pass there as well.
+
+Under `CudaSpace`, set `MEMORY_POOL_SIZE_MB` when running more than one rank
+on this GPU. `Ume::initialize()` reserves an 8000 MB memory pool per rank in
+`DefaultMemSpace`; in `CudaUVMSpace` that costs nothing until it is touched,
+but in `CudaSpace` it is device memory, and four ranks ask for 32 GB of a
+12 GB GPU. WSL2 does not refuse the oversubscription; it pages device memory
+out to the host, and `ume_mpi` on the four-rank AggAdv mesh ran 20 to 80
+times slower (16 s rather than 0.1 s for `gradzatz`). With
+`MEMORY_POOL_SIZE_MB=512` it ran as fast as under `CudaUVMSpace` or faster,
+with output identical to it.
 
 ## aarch64
 

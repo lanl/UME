@@ -20,7 +20,8 @@
  *   The default memory space used for scratch array allocations is always
  * non-page-migrating device memory in the HIP GPU and SYCL GPU programming
  * environments. The default memory space used in the CUDA programming
- * environment is the unified virtual memory space CudaUVMSpace. This is because
+ * environment is the unified virtual memory space CudaUVMSpace, unless the
+ * UME_DISCRETE_DEVICE_MEMORY build option selects CudaSpace. This is because
  * the page-migrating memory spaces HIPManagedSpace and SYCLSharedUSMSpace
  * suffer severe performance degradation unless the XNACK feature is enabled.
  * There is an enormous amount of prerequisites at the hardware and software
@@ -53,7 +54,9 @@ using HostSpace = Kokkos::HostSpace;
 #if defined(UME_SERIAL)
 using DefaultMemSpace = Kokkos::Serial::memory_space;
 #elif defined(KOKKOS_ENABLE_CUDA)
-#if !defined(KOKKOS_HAS_SHARED_SPACE)
+/* Kokkos defines KOKKOS_HAS_SHARED_SPACE whenever CUDA is enabled, so it is
+   UME_DISCRETE_DEVICE_MEMORY that selects CudaSpace in practice. */
+#if defined(UME_DISCRETE_DEVICE_MEMORY) || !defined(KOKKOS_HAS_SHARED_SPACE)
 using DefaultMemSpace = Kokkos::CudaSpace;
 #else
 using DefaultMemSpace = Kokkos::CudaUVMSpace;

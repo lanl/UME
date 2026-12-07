@@ -168,6 +168,20 @@ TEST_CASE("host_read and device_read give read-only views of a field",
   REQUIRE(&Ume::host_read(vec) == &vec);
 }
 
+#if defined(KOKKOS_ENABLE_CUDA) && !defined(UME_SERIAL)
+TEST_CASE("UME_DISCRETE_DEVICE_MEMORY selects the CUDA memory space",
+    "[memory]") {
+  /* Kokkos defines KOKKOS_HAS_SHARED_SPACE whenever CUDA is enabled, so a
+     build that asked for discrete memory and silently got UVM would pass every
+     other test while exercising none of the host/device copies. */
+#if defined(UME_DISCRETE_DEVICE_MEMORY)
+  STATIC_REQUIRE(std::is_same_v<DefaultMemSpace, Kokkos::CudaSpace>);
+#else
+  STATIC_REQUIRE(std::is_same_v<DefaultMemSpace, Kokkos::CudaUVMSpace>);
+#endif
+}
+#endif
+
 TEST_CASE("array_resize preserves contents", "[INTA_T]") {
   INTA_T v("v", 0);
 
