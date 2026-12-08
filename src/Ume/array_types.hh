@@ -275,6 +275,22 @@ template <Rank1DualView F> void array_realloc(F &field, size_t const len) {
   field.modify_device();
 }
 
+//! array_realloc() for a caller that is about to fill the field on the host
+/*! Sizes the field to `len` and returns its host side zeroed, marked modified:
+    the device side is not touched, and is brought up to date when a kernel
+    next reads it. array_realloc() zeroes the device side, which a caller that
+    accumulates on the host would only overwrite: a fill kernel for nothing,
+    and under CudaUVMSpace a device write to managed memory that the host then
+    has to fault back. */
+template <Rank1DualView F> auto array_realloc_host(F &field, size_t const len) {
+  using T = typename F::non_const_value_type;
+  if (field.extent(0) != len)
+    Kokkos::realloc(Kokkos::WithoutInitializing, field, len);
+  auto const h = host_overwrite(field);
+  Kokkos::deep_copy(h, T(0));
+  return h;
+}
+
 //! Resize a field, preserving the overlapping elements
 /*! Equivalent to Kokkos::resize(), but avoids the loop-bound underflow that
     Kokkos::resize() hits when either the old or new extent is zero.

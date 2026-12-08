@@ -171,11 +171,9 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   int const num_local_points = mesh.points.local_size();
 
   DBLV_T point_volume(num_points, 0.0);
-  /* The output is an array: sized, then zeroed on the host side, where this
+  /* The output is an array, sized and zeroed on the host side, where this
      routine accumulates into it. */
-  Ume::array_realloc(point_gradient, num_points);
-  auto h_point_gradient = Ume::host_overwrite(point_gradient);
-  Kokkos::deep_copy(h_point_gradient, VEC3_T(0.0));
+  auto h_point_gradient = Ume::array_realloc_host(point_gradient, num_points);
 
   /* This routine runs on the host, so read the host sides of the map, the
      corner volume, the corner surface vectors and the point normals. */
@@ -237,11 +235,10 @@ void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
 
   // Get the field gradient at each mesh point.
   gradzatp_invert(mesh, zone_field, point_gradient);
-  /* The output is an array: sized, then zeroed on the host side, where this
+  /* The output is an array, sized and zeroed on the host side, where this
      routine accumulates into it. */
-  Ume::array_realloc(zone_gradient, mesh.zones.size());
-  auto const h_zone_gradient = Ume::host_overwrite(zone_gradient);
-  Kokkos::deep_copy(h_zone_gradient, VEC3_T(0.0));
+  auto const h_zone_gradient =
+      Ume::array_realloc_host(zone_gradient, mesh.zones.size());
 
   Kokkos::View<const short *, HostSpace> h_zone_type(
       zone_type.data(), zone_type.size());

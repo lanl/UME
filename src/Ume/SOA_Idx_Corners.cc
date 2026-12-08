@@ -68,19 +68,14 @@ bool Corners::VAR_corner_vol::init_() const {
   auto const &side_vol{caccess_dblv("side_vol")};
   auto const &smask{sides().mask};
   auto &corner_vol = mydata_dbla();
-  /* realloc rather than array_resize: every element is about to be
-     accumulated into from zero. */
-  Ume::array_realloc(corner_vol, cll);
+  /* Every element is about to be accumulated into from zero, by a kernel
+     that runs on the host: sized and zeroed on the host side. The device side
+     is brought up to date when a kernel next reads it. */
+  auto const h_corner_vol = Ume::array_realloc_host(corner_vol, cll);
 
   Kokkos::View<const int *, HostSpace> h_s2c1(s2c1.data(), s2c1.size());
   Kokkos::View<const int *, HostSpace> h_s2c2(s2c2.data(), s2c2.size());
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
-  /* This kernel runs on the host, so accumulate into the host side, zeroed
-     here: array_realloc() to the extent it already had zeroes only the
-     device side. The device side is brought up to date when a kernel next
-     reads it. */
-  auto const h_corner_vol = Ume::host_overwrite(corner_vol);
-  Kokkos::deep_copy(h_corner_vol, 0.0);
   Kokkos::View<const double *, HostSpace> h_side_vol(
       side_vol.data(), side_vol.size());
 
@@ -108,17 +103,11 @@ bool Corners::VAR_corner_csurf::init_() const {
   auto const &smask{sides().mask};
   auto &corner_csurf = mydata_vec3a();
   /* Indexed by corner, not by side: the loop below runs over sides but writes
-     through m:s>c1 / m:s>c2, so the extent is the corner count.  realloc
-     rather than array_resize: every element is about to be accumulated into
-     from zero. */
-  Ume::array_realloc(corner_csurf, cll);
-
-  /* This kernel runs on the host, so accumulate into the host side, zeroed
-     here: array_realloc() to the extent it already had zeroes only the
-     device side.  The device side is brought up to date when a kernel next
-     reads it. */
-  auto const h_corner_csurf = Ume::host_overwrite(corner_csurf);
-  Kokkos::deep_copy(h_corner_csurf, Vec3(0.0));
+     through m:s>c1 / m:s>c2, so the extent is the corner count.  Every
+     element is about to be accumulated into from zero, by a kernel that runs
+     on the host: sized and zeroed on the host side.  The device side is
+     brought up to date when a kernel next reads it. */
+  auto const h_corner_csurf = Ume::array_realloc_host(corner_csurf, cll);
   Kokkos::View<const Vec3 *, HostSpace> h_side_surf(
       side_surf.data(), side_surf.size());
   Kokkos::View<const int *, HostSpace> h_s2c1(s2c1.data(), s2c1.size());

@@ -93,16 +93,10 @@ bool Points::VAR_point_norm::init_() const {
   auto const &pmask{points().mask};
   auto &point_norm = mydata_vec3a();
 
-  /* realloc rather than array_resize: every element is about to be
-     accumulated into from zero. */
-  Ume::array_realloc(point_norm, pll);
-
-  /* This kernel runs on the host, so accumulate into the host side, zeroed
-     here: array_realloc() to the extent it already had zeroes only the
-     device side.  The device side is brought up to date when a kernel next
-     reads it. */
-  auto const h_point_norm_k = Ume::host_overwrite(point_norm);
-  Kokkos::deep_copy(h_point_norm_k, Vec3(0.0));
+  /* Every element is about to be accumulated into from zero, by a kernel
+     that runs on the host: sized and zeroed on the host side.  The device
+     side is brought up to date when a kernel next reads it. */
+  auto const h_point_norm_k = Ume::array_realloc_host(point_norm, pll);
   auto const h_side_surz = Ume::host_read(side_surz);
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
   Kokkos::View<const int *, HostSpace> h_s2p2(s2p2.data(), s2p2.size());

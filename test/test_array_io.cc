@@ -300,6 +300,39 @@ TEST_CASE("array_realloc zeroes a Vec3 array field", "[VEC3A_T][sync]") {
   }
 }
 
+TEST_CASE("array_realloc_host zeroes the host side and leaves the device "
+          "side stale",
+    "[INTA_T][VEC3A_T][sync]") {
+  constexpr bool separate = !INTA_T::impl_dualview_is_single_device;
+  INTA_T v("v", 0);
+  SECTION("grow from empty") {
+    auto const h = Ume::array_realloc_host(v, 6);
+    REQUIRE(v.extent(0) == 6);
+    for (int i = 0; i < 6; ++i)
+      REQUIRE(h(i) == 0);
+  }
+  SECTION("the same extent, after a device write") {
+    fill_seq(v, 6);
+    device_add(v, 5); // the device side is newest
+    auto const h = Ume::array_realloc_host(v, 6);
+    for (int i = 0; i < 6; ++i)
+      REQUIRE(h(i) == 0);
+  }
+  /* The device side was not written, only marked stale, and a kernel sees
+     the zeros once it asks. */
+  if constexpr (separate)
+    CHECK(v.need_sync_device());
+  REQUIRE(device_sum(v) == 0);
+
+  VEC3A_T w("w", 0);
+  {
+    auto const h = Ume::array_realloc_host(w, 3); // Vec3 zeroes explicitly
+    for (int i = 0; i < 3; ++i)
+      REQUIRE(h(i) == Vec3(0.0));
+  }
+  REQUIRE(device_component_sum(w) == 0.0);
+}
+
 TEST_CASE("a field read from a stream reaches a device kernel",
     "[INTA_T][sync][IO]") {
   /* A Datastore entry starts as a default-constructed DualView, which has no
