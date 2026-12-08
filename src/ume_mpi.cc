@@ -69,6 +69,7 @@
 
 using Mesh = Ume::SOA_Idx::Mesh;
 using DBLV_T = typename Ume::DS_Types::DBLV_T;
+using DBLA_T = typename Ume::DS_Types::DBLA_T;
 using VEC3V_T = typename Ume::DS_Types::VEC3V_T;
 using VEC3_T = typename Ume::DS_Types::VEC3_T;
 
@@ -216,8 +217,8 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
 
   /* Create a zone-field that is everywhere zero but in the centered
    * zone at index czi. */
-  DBLV_T zfield(mesh.zones.size(), 0.0);
-  zfield[czi] = 100000.0;
+  DBLA_T zfield("zfield", mesh.zones.size());
+  Ume::host_write(zfield)(czi) = 100000.0;
 
   if (comm.pe() == 0)
     std::cout << "Computing zone-centered gradient..." << std::endl;
