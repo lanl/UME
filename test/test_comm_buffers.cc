@@ -209,6 +209,37 @@ TEMPLATE_TEST_CASE("comm buffers: pack and unpack run where the field is "
   }
 }
 
+TEST_CASE("comm buffers: a cached device map is uploaded once and follows "
+          "invalidate",
+    "[comm][sync]") {
+  using Field = DS_Types::DBLA_T;
+  Field const field = filled<Field>(8, [](std::size_t i) { return 1.0 + i; });
+  Neighbors const a{{1, {0, 2, 4}}, {3, {1, 5}}};
+  Neighbors const b{{1, {7, 6, 5}}, {3, {4, 3}}}; // the same lengths
+  Ume::DeviceMirror<size_t> cache;
+
+  Buffers<Field> first{a, &cache};
+  first.pack_device(field);
+  Buffers<Field> reference_a{a};
+  reference_a.pack_host(field);
+  REQUIRE(first.buf == reference_a.buf);
+  auto const uploaded = cache.view(first.b2e_m);
+
+  /* Another exchange over the same neighbors reuses the upload. */
+  Buffers<Field> again{a, &cache};
+  again.pack_device(field);
+  REQUIRE(again.buf == reference_a.buf);
+  REQUIRE(cache.view(again.b2e_m).data() == uploaded.data());
+
+  /* New neighbor lists of the same lengths, announced by invalidate(). */
+  cache.invalidate();
+  Buffers<Field> second{b, &cache};
+  second.pack_device(field);
+  Buffers<Field> reference_b{b};
+  reference_b.pack_host(field);
+  REQUIRE(second.buf == reference_b.buf);
+}
+
 TEST_CASE(
     "comm buffers: every component of a Vec3 gets its own slot", "[comm]") {
   /* `pack` has to advance the buffer cursor by the whole element.  When it did

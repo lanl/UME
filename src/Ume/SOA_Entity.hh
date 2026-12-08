@@ -196,6 +196,17 @@ struct Entity {
     mask_mirror_.invalidate();
     comm_type_mirror_.invalidate();
   }
+  //! Mark the device copies of the buffer maps of `myCpys` and `mySrcs` stale
+  /*! gather(), scatter() and gathscat() hand each Comm::Buffers they build a
+      DeviceMirror of its buffer-to-entity map, so that an exchange on the
+      device uploads the map only when the neighbor lists change; read() and
+      resize() mark them stale, and code that edits `myCpys` or `mySrcs` in
+      place after an exchange has to call this. A Debug build asserts that
+      none skipped it. */
+  void neighbors_changed() {
+    cpy_map_mirror_.invalidate();
+    src_map_mirror_.invalidate();
+  }
   ///@}
 
   /* ds() and comm() are defined in SOA_Entity.cc, where Mesh is complete:
@@ -218,6 +229,8 @@ private:
   Mesh *mesh_;
   DeviceMirror<short> mask_mirror_;
   DeviceMirror<int> comm_type_mirror_;
+  DeviceMirror<size_t> cpy_map_mirror_;
+  DeviceMirror<size_t> src_map_mirror_;
   //! The number of local (non-ghost) entities
   int lsize_ = 0;
 };

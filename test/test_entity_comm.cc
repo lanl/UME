@@ -196,6 +196,36 @@ template <class Field> Field communicate(Transport &comm, Kind const kind) {
 
 } // namespace
 
+TEST_CASE("entity comm: a device-side exchange follows the neighbor lists",
+    "[comm][sync]") {
+  /* With the device side newest, a scatter runs on the device, with the
+     buffer maps the entity keeps there; where host and device are one
+     memory space it runs on the host, and this checks the same values. */
+  Loopback_Transport loopback;
+  SOA_Idx::Mesh mesh;
+  mesh.comm = &loopback;
+  Entity &zones = mesh.zones;
+  zones.resize(4, 4, 0);
+  zones.myCpys = Neighbors{{1, {3}}};
+  zones.mySrcs = Neighbors{{1, {0}}};
+
+  auto field = numbered<DS_Types::DBLA_T>(4); // 1, 2, 3, 4
+  (void)Ume::device_write(field);
+  zones.scatter(field); // the copy, 3, takes its source's value
+  REQUIRE(Ume::host_read(field)(3) == 1.0);
+
+  /* The same lengths, other elements: the cached maps have to follow. */
+  zones.myCpys = Neighbors{{1, {2}}};
+  zones.mySrcs = Neighbors{{1, {1}}};
+  zones.neighbors_changed();
+  field = numbered<DS_Types::DBLA_T>(4);
+  (void)Ume::device_write(field);
+  zones.scatter(field);
+  auto const h = Ume::host_read(field);
+  CHECK(h(2) == 2.0);
+  CHECK(h(3) == 4.0);
+}
+
 TEMPLATE_TEST_CASE("entity comm: a transport that does not exchange leaves "
                    "the field alone",
     "[comm]", DS_Types::INTV_T, DS_Types::DBLV_T, DS_Types::DBLA_T,

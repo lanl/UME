@@ -94,6 +94,7 @@ void Entity::read(std::istream &is) {
   read_bin(is, subsets);
   skip_line(is);
   masks_changed();
+  neighbors_changed();
 }
 
 bool Entity::operator==(Entity const &rhs) const {
@@ -127,14 +128,15 @@ void Entity::resize(int const local, int const total, int const ghost) {
   ghost_mask.resize(ghost);
   lsize_ = local;
   masks_changed();
+  neighbors_changed();
 }
 
 template <typename FT> void Entity::gather(Comm::Op const op, FT &field) {
   assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
-  Comm::Buffers<FT> cpyBufs(myCpys);
-  Comm::Buffers<FT> srcBufs(mySrcs);
+  Comm::Buffers<FT> cpyBufs(myCpys, &cpy_map_mirror_);
+  Comm::Buffers<FT> srcBufs(mySrcs, &src_map_mirror_);
   cpyBufs.pack(field);
   comm().exchange(cpyBufs, srcBufs); // send local copies to remote sources
   srcBufs.unpack(field, op);
@@ -144,8 +146,8 @@ template <typename FT> void Entity::scatter(FT &field) {
   assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
-  Comm::Buffers<FT> cpyBufs(myCpys);
-  Comm::Buffers<FT> srcBufs(mySrcs);
+  Comm::Buffers<FT> cpyBufs(myCpys, &cpy_map_mirror_);
+  Comm::Buffers<FT> srcBufs(mySrcs, &src_map_mirror_);
   srcBufs.pack(field);
   comm().exchange(srcBufs, cpyBufs); // send local sources to remote copies
   cpyBufs.unpack(field, Comm::Op::OVERWRITE);
@@ -155,8 +157,8 @@ template <typename FT> void Entity::gathscat(Comm::Op const op, FT &field) {
   assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
-  Comm::Buffers<FT> cpyBufs(myCpys);
-  Comm::Buffers<FT> srcBufs(mySrcs);
+  Comm::Buffers<FT> cpyBufs(myCpys, &cpy_map_mirror_);
+  Comm::Buffers<FT> srcBufs(mySrcs, &src_map_mirror_);
   cpyBufs.pack(field);
   comm().exchange(cpyBufs, srcBufs);
   /* srcBufs now contains the remote copy values */

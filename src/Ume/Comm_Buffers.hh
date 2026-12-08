@@ -18,6 +18,7 @@
 
 #include "Ume/Comm_Neighbors.hh"
 #include "Ume/DS_Types.hh"
+#include "Ume/device_mirror.hh"
 #include <algorithm>
 #include <iterator>
 #include <type_traits>
@@ -62,8 +63,12 @@ public:
 public:
   //! Initialize based on entity neighbors
   /*! This creates a single communication buffer and a buffer index to entity
-      index map that spans all of the neighboring partitions. */
-  explicit Buffers(Neighbors const &neighs);
+      index map that spans all of the neighboring partitions.  The device-side
+      pack and unpack need the map on the device: given `device_map`, they take
+      it from there, uploading it only when it changed, rather than uploading
+      it every time.  An Entity keeps one for each of its neighbor lists. */
+  explicit Buffers(Neighbors const &neighs,
+      DeviceMirror<size_t> const *device_map = nullptr);
   Buffers() = delete;
 
   /* You can write your own buffer pack/unpack functions using these
@@ -124,6 +129,12 @@ public:
 
   //! The actual communication buffer, used for all Remotes.
   std::vector<base_type> buf;
+
+private:
+  //! The buffer index to entity index map, on the device
+  DeviceMirror<size_t>::view_type device_b2e() const;
+
+  DeviceMirror<size_t> const *device_map_;
 };
 
 } // namespace Comm
