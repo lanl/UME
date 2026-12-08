@@ -12,12 +12,12 @@
 /*!
   \file write_zone_mask_mesh.cc
 
-  Writes a single-rank Ume binary mesh that has local zones with the masks
-  given on the command line and, unless --interior-points asks for points, no
-  other entities:
+  Writes a Ume binary mesh that has local zones with the masks given on the
+  command line and, unless --interior-points asks for points, no other
+  entities:
 
       write_zone_mask_mesh [--interior-points=<count>] [--drop-last=<bytes>]
-          <output.ume> [<zone mask>...]
+          [--mype=<rank>] [--numpe=<count>] <output.ume> [<zone mask>...]
 
   With no masks the mesh is empty, as a rank of an over-decomposed mesh is.
   The ume_mpi tests use these to place the interior zones (mask >= 1) where the
@@ -30,6 +30,10 @@
 
   --drop-last cuts that many bytes off the end of the file once it is written,
   for the tests of a truncated mesh file.
+
+  --mype and --numpe set the rank the mesh says it is and the number of ranks
+  it says there are, 0 and 1 unless given.  The mesh has no neighbors either
+  way.
 */
 
 #include "Ume/SOA_Idx_Mesh.hh"
@@ -76,7 +80,11 @@ int main(int argc, char *argv[]) {
   std::uintmax_t drop_last{0};
   int interior_points{0};
   constexpr std::string_view drop_last_flag{"--drop-last="};
+  int mype{0};
+  int numpe{1};
   constexpr std::string_view interior_points_flag{"--interior-points="};
+  constexpr std::string_view mype_flag{"--mype="};
+  constexpr std::string_view numpe_flag{"--numpe="};
   while (args.size() >= 2 && std::string_view{args[1]}.starts_with("--")) {
     std::string_view const arg{args[1]};
     if (arg.starts_with(drop_last_flag)) {
@@ -97,6 +105,23 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
       }
       interior_points = *count;
+    } else if (arg.starts_with(mype_flag)) {
+      std::string_view const text = arg.substr(mype_flag.size());
+      auto const rank = parse_count<int>(text);
+      if (!rank || *rank < 0) {
+        std::cerr << "write_zone_mask_mesh: \"" << text << "\" is not a rank\n";
+        return EXIT_FAILURE;
+      }
+      mype = *rank;
+    } else if (arg.starts_with(numpe_flag)) {
+      std::string_view const text = arg.substr(numpe_flag.size());
+      auto const count = parse_count<int>(text);
+      if (!count || *count < 1) {
+        std::cerr << "write_zone_mask_mesh: \"" << text
+                  << "\" is not a rank count\n";
+        return EXIT_FAILURE;
+      }
+      numpe = *count;
     } else {
       std::cerr << "write_zone_mask_mesh: unknown option \"" << arg << "\"\n";
       return EXIT_FAILURE;
@@ -105,7 +130,13 @@ int main(int argc, char *argv[]) {
   }
   if (args.size() < 2) {
     std::cerr << "Usage: write_zone_mask_mesh [--interior-points=<count>] "
-                 "[--drop-last=<bytes>] <output.ume> [<zone mask>...]\n";
+                 "[--drop-last=<bytes>] [--mype=<rank>] [--numpe=<count>] "
+                 "<output.ume> [<zone mask>...]\n";
+    return EXIT_FAILURE;
+  }
+  if (mype >= numpe) {
+    std::cerr << "write_zone_mask_mesh: rank " << mype << " is not one of "
+              << numpe << "\n";
     return EXIT_FAILURE;
   }
 
@@ -122,8 +153,8 @@ int main(int argc, char *argv[]) {
 
   Ume::SOA_Idx::Mesh mesh;
   mesh.ivtag = UME_VERSION_2;
-  mesh.mype = 0;
-  mesh.numpe = 1;
+  mesh.mype = mype;
+  mesh.numpe = numpe;
   mesh.geo = Ume::SOA_Idx::Mesh::CARTESIAN;
   mesh.dump_iotas = false;
   Ume::SOA_Idx::Entity *const empty[] = {

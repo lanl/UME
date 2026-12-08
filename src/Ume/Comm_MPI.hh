@@ -56,6 +56,9 @@ public:
     }
     return virtual_pe;
   }
+  //! Whether `local` is true on any rank
+  /*! Collective: every rank has to call it, and each gets the same answer. */
+  bool any_rank(bool local) const;
   constexpr int pe() const { return rank_; }
   constexpr int numpe() const { return numpe_; }
   int id() const override { return rank_; }

@@ -14,6 +14,7 @@ add_executable(ume_tests
   test_comm_buffers.cc
   test_datastore.cc
   test_entity_comm.cc
+  test_gradient.cc
   test_io.cc
   test_utils.cc
   test_vecn.cc
@@ -758,17 +759,18 @@ if(TARGET ume_mpi)
       "-DREJECT=[pz]grad != [pz]grad_invert"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
-  # A gradient that is NaN has to be reported as a mismatch.  The compare
-  # tested `difference > tol`, which is false for a NaN, and printed nothing
-  # for the one result it most needed to show.  The mismatch is printed, not
-  # fatal: ume_mpi still exits 0.  "-nan" as well as "nan", since x86-64
-  # prints 0.0/0.0 with its sign bit set.
+  # A gradient that is NaN has to be reported as a mismatch, and a mismatch
+  # has to fail the run.  The compare tested `difference > tol`, which is false
+  # for a NaN, and printed nothing for the one result it most needed to show;
+  # and a mismatch, NaN or not, was only printed, with ume_mpi exiting 0.  The
+  # run still has to reach "Done.": the failure waits for the end.  "-nan" as
+  # well as "nan", since x86-64 prints 0.0/0.0 with its sign bit set.
   set(_nan_vec3 "<-?nan, -?nan, -?nan>")
   add_test(NAME ume_mpi_nan_gradient_reported
     COMMAND ${CMAKE_COMMAND}
       -DARGS=nan-gradient
-      -DSTATUS=0
-      "-DEXPECT=PE0 pgrad != pgrad_invert P0 1: ${_nan_vec3} vs\\. ${_nan_vec3}.*Done\\."
+      -DSTATUS=1
+      "-DEXPECT=PE0 pgrad != pgrad_invert P0 1: ${_nan_vec3} vs\\. ${_nan_vec3}.*Done\\..*ume_mpi: a result check failed on at least one rank"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_long_basename
@@ -886,10 +888,19 @@ if(UME_MULTIRANK_TESTS AND TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
   add_test(NAME ume_mpi_write_truncated_partition_mesh_1
     COMMAND write_zone_mask_mesh --drop-last=10
       ${_two_rank_dir}/truncated.00001.ume 1 1 -1 -1)
+  # Rank 1 reads the NaN mesh of ume_mpi_nan_gradient_reported.
+  add_test(NAME ume_mpi_write_mismatch_partition_mesh_0
+    COMMAND write_zone_mask_mesh --numpe=2
+      ${_two_rank_dir}/mismatch.00000.ume 1 1 -1 -1)
+  add_test(NAME ume_mpi_write_mismatch_partition_mesh_1
+    COMMAND write_zone_mask_mesh --interior-points=2 --mype=1 --numpe=2
+      ${_two_rank_dir}/mismatch.00001.ume 1 1 -1 -1)
   set_tests_properties(
     ume_mpi_write_missing_partition_mesh
     ume_mpi_write_truncated_partition_mesh_0
-    ume_mpi_write_truncated_partition_mesh_1 PROPERTIES
+    ume_mpi_write_truncated_partition_mesh_1
+    ume_mpi_write_mismatch_partition_mesh_0
+    ume_mpi_write_mismatch_partition_mesh_1 PROPERTIES
     FIXTURES_SETUP ume_mpi_two_rank_meshes)
 
   set(_two_rank_launcher
@@ -909,8 +920,22 @@ if(UME_MULTIRANK_TESTS AND TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
       -DSTATUS=failure
       "-DEXPECT=Unable to read a mesh from file \"[^\"]*/truncated\\.00001\\.ume\"\\..*Transport::abort: this rank could not read its mesh file"
       ${_ume_mpi_check})
+  # A mismatch on rank 1 alone fails every rank, and only after each has run
+  # to the end: rank 0, which has none, is the one that says so on stderr.
+  # The launcher merges the two ranks' stdout in either order.
+  set(_rank_1_mismatch
+    "PE1 pgrad != pgrad_invert P0 1: ${_nan_vec3} vs\\. ${_nan_vec3}")
+  add_test(NAME ume_mpi_mismatch_on_one_rank_fails
+    COMMAND ${CMAKE_COMMAND}
+      "-DLAUNCHER=${_two_rank_launcher}"
+      -DARGS=${_two_rank_dir}/mismatch
+      -DSTATUS=nonzero
+      "-DEXPECT=(${_rank_1_mismatch}.*Done\\.|Done\\..*${_rank_1_mismatch}).*ume_mpi: a result check failed on at least one rank"
+      "-DREJECT=PE0 [pz]grad != [pz]grad_invert"
+      ${_ume_mpi_check})
   set_tests_properties(
     ume_mpi_missing_partition_aborts ume_mpi_truncated_partition_aborts
+    ume_mpi_mismatch_on_one_rank_fails
     PROPERTIES
     FIXTURES_REQUIRED ume_mpi_two_rank_meshes
     TIMEOUT 90)

@@ -117,6 +117,13 @@ void MPI::exchange(Buffers<DS_Types::VEC3V_T> const &sends,
   exchange_impl(*this, sends, recvs);
 }
 
+bool MPI::any_rank(bool const local) const {
+  int const mine = local ? 1 : 0;
+  int any = mine;
+  MPI_Allreduce(&mine, &any, 1, MPI_INT, MPI_LOR, MPI_COMM_WORLD);
+  return any != 0;
+}
+
 int MPI::stop() {
   MPI_Finalize();
   return 0;

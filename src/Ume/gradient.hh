@@ -16,6 +16,7 @@
 #define UME_GRADIENT_HH 1
 
 #include "Ume/SOA_Idx_Mesh.hh"
+#include <iosfwd>
 
 namespace Ume {
 
@@ -54,6 +55,22 @@ void gradzatp_invert(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
  */
 void gradzatz_invert(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
     DS_Types::VEC3V_T &zone_gradient, DS_Types::VEC3V_T &point_gradient);
+
+//! Report where the results of gradzatz() and gradzatz_invert() differ.
+/*!
+  Writes a line to `os` for each zone, and then for each point, whose two
+  gradients differ by more than `tol` in the L2 norm or hold a NaN.  Returns
+  the number of lines written.
+
+  \throws std::invalid_argument if a gradient does not have one element for
+  each of the mesh's zones or points; nothing is written then.
+ */
+int report_gradient_mismatches(SOA_Idx::Mesh const &mesh,
+    DS_Types::VEC3V_T const &zone_gradient,
+    DS_Types::VEC3V_T const &zone_gradient_invert,
+    DS_Types::VEC3V_T const &point_gradient,
+    DS_Types::VEC3V_T const &point_gradient_invert, double tol,
+    std::ostream &os);
 
 } // namespace Ume
 

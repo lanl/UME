@@ -16,6 +16,11 @@
 #include "Ume/gradient.hh"
 #include "Ume/atomic_add.hh"
 #include "Ume/mem_exec_spaces.hh"
+#include <format>
+#include <ostream>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
 
 namespace Ume {
 
@@ -292,6 +297,60 @@ void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
       });
 
   mesh.zones.scatter(zone_gradient);
+}
+
+namespace {
+
+/* Write a line for each element of `entity` whose two gradients differ by more
+   than `tol` in the L2 norm, or where either holds a NaN, and return how many.
+   Any one component off by more than `tol` puts the norm past it, so a
+   component-wise test would add nothing.  A NaN makes the norm NaN, and every
+   comparison with a NaN is false: the test is `!(norm <= tol)` rather than
+   `norm > tol` so that a NaN is reported, since a kernel that produced one is
+   the result this check most has to show.  The early return does not hide one
+   either: a NaN compares unequal to itself, so two gradient vectors holding one
+   are never `==`. */
+int report_entity_mismatches(std::ostream &os, int const mype,
+    SOA_Idx::Entity const &entity, char const tag, std::string_view const label,
+    VEC3V_T const &grad, VEC3V_T const &grad_invert, double const tol) {
+  if (grad == grad_invert)
+    return 0;
+  int found = 0;
+  for (int i = 0; i < entity.size(); ++i) {
+    if (!(vectormag(grad[i] - grad_invert[i]) <= tol)) {
+      os << "PE" << mype << ' ' << label << ' ' << tag << i << ' '
+         << entity.mask[i] << ": " << grad[i] << " vs. " << grad_invert[i]
+         << '\n';
+      ++found;
+    }
+  }
+  return found;
+}
+
+void require_size_of(SOA_Idx::Entity const &entity, std::string_view const name,
+    VEC3V_T const &gradient) {
+  if (std::cmp_not_equal(gradient.size(), entity.size()))
+    throw std::invalid_argument(
+        std::format("report_gradient_mismatches: {} has {} elements, and the "
+                    "mesh has {}",
+            name, gradient.size(), entity.size()));
+}
+
+} // namespace
+
+int report_gradient_mismatches(SOA_Idx::Mesh const &mesh,
+    VEC3V_T const &zone_gradient, VEC3V_T const &zone_gradient_invert,
+    VEC3V_T const &point_gradient, VEC3V_T const &point_gradient_invert,
+    double const tol, std::ostream &os) {
+  require_size_of(mesh.zones, "zone_gradient", zone_gradient);
+  require_size_of(mesh.zones, "zone_gradient_invert", zone_gradient_invert);
+  require_size_of(mesh.points, "point_gradient", point_gradient);
+  require_size_of(mesh.points, "point_gradient_invert", point_gradient_invert);
+  int const zones = report_entity_mismatches(os, mesh.mype, mesh.zones, 'Z',
+      "zgrad != zgrad_invert", zone_gradient, zone_gradient_invert, tol);
+  int const points = report_entity_mismatches(os, mesh.mype, mesh.points, 'P',
+      "pgrad != pgrad_invert", point_gradient, point_gradient_invert, tol);
+  return zones + points;
 }
 
 } // namespace Ume

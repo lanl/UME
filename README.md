@@ -100,9 +100,11 @@ Refer to the [this guide](doc/building-mi300.md) on how to build UME for the MI3
 
 After a successful build, two example driver executables will be
 generated that are of interest to the general community: `ume_serial`
-and `ume_mpi`.  Each exercises the gradient operators found in the
-`Ume/gradient.hh` headers.  The MPI version `ume_mpi` is the most
-realistic. The usage is:
+and `ume_mpi`.  `ume_serial` reads mesh files and computes some derived
+mesh variables.  `ume_mpi` is the most realistic: it exercises the
+gradient operators found in the `Ume/gradient.hh` header, and exits
+with a failure status if the two gradient kernels disagree or either
+yields a NaN.  The usage is:
 ```shell
 % ume_serial <filename>
 ```

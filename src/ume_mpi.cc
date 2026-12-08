@@ -52,12 +52,8 @@ namespace {
 bool read_mesh(char const *const basename, int const mype, Mesh &mesh);
 // Unused: its call in main is commented out.
 [[maybe_unused]] bool test_point_gathscat(Mesh &mesh);
-void check_gradzatz_diffs(Mesh const &mesh, int const &centered_zone_index,
-    VEC3V_T const &zgrad, VEC3V_T const &zgrad_invert, VEC3V_T const &pgrad,
-    VEC3V_T const &pgrad_invert);
-void report_gradient_mismatches(int const mype,
-    Ume::SOA_Idx::Entity const &entity, char const tag, std::string_view label,
-    VEC3V_T const &grad, VEC3V_T const &grad_invert, double const tol);
+void report_stencil_diffs(Mesh const &mesh, int const &centered_zone_index,
+    VEC3V_T const &zgrad, VEC3V_T const &pgrad);
 
 } // namespace
 
@@ -225,8 +221,16 @@ int main(int argc, char *argv[]) {
     std::cout << "Checking gradient result..." << std::endl;
   }
 
+  /* The two kernels have to agree.  A mismatch fails the run, but only once
+     it is over: the other ranks are still to exchange with this one. */
+  constexpr double tol = 1e-6;
+  int status = EXIT_SUCCESS;
+  if (Ume::report_gradient_mismatches(
+          mesh, zgrad, zgrad_invert, pgrad, pgrad_invert, tol, std::cout) > 0)
+    status = EXIT_FAILURE;
+
   /* Double check that the gradients are non-zero where we expect */
-  check_gradzatz_diffs(mesh, czi, zgrad, zgrad_invert, pgrad, pgrad_invert);
+  report_stencil_diffs(mesh, czi, zgrad, pgrad);
 
   if (comm.pe() == 0)
     std::cout << "Computing face areas..." << std::endl;
@@ -272,9 +276,20 @@ int main(int argc, char *argv[]) {
   if (comm.pe() == 0)
     std::cout << "Done." << std::endl;
 
+  /* Every rank leaves with the same status, and none leaves before all have
+     flushed their reports: a launcher may end the job at the first nonzero
+     exit. */
+  std::cout.flush();
+  if (comm.any_rank(status != EXIT_SUCCESS)) {
+    status = EXIT_FAILURE;
+    if (comm.pe() == 0)
+      std::cerr << "ume_mpi: a result check failed on at least one rank"
+                << std::endl;
+  }
+
   Ume::finalize();
   comm.stop();
-  return EXIT_SUCCESS;
+  return status;
 }
 
 namespace {
@@ -355,17 +370,13 @@ bool test_point_gathscat(Mesh &mesh) {
   return result;
 }
 
-void check_gradzatz_diffs(Mesh const &mesh, int const &centered_zone_index,
-    VEC3V_T const &zgrad, VEC3V_T const &zgrad_invert, VEC3V_T const &pgrad,
-    VEC3V_T const &pgrad_invert) {
+/* Report the zones and points with a nonzero gradient that are outside the
+   stencil of the seeded zone.  These do not fail the run: on a decomposed mesh
+   the other ranks' seeds reach this rank's gradients too, so the lines appear
+   where the kernels are right. */
+void report_stencil_diffs(Mesh const &mesh, int const &centered_zone_index,
+    VEC3V_T const &zgrad, VEC3V_T const &pgrad) {
   auto const &kztyp = mesh.zones.mask;
-
-  constexpr double tol = 1e-6;
-  report_gradient_mismatches(mesh.mype, mesh.zones, 'Z',
-      "zgrad != zgrad_invert", zgrad, zgrad_invert, tol);
-  report_gradient_mismatches(mesh.mype, mesh.points, 'P',
-      "pgrad != pgrad_invert", pgrad, pgrad_invert, tol);
-
   auto const &z2pz = mesh.ds->caccess_intrr("m:z>pz");
   auto const &z2p = mesh.ds->caccess_intrr("m:z>p");
   auto const &kptyp = mesh.points.mask;
@@ -401,28 +412,6 @@ void check_gradzatz_diffs(Mesh const &mesh, int const &centered_zone_index,
     std::cout << "PE" << mesh.mype << " pt diff " << diff.size() << " found "
               << grad_points.size() << " expected "
               << z2p.size(centered_zone_index) << '\n';
-  }
-}
-
-/* Print each element of `entity` whose two gradients differ by more than `tol`
-   in the L2 norm, or where either holds a NaN.  Any one component off by more
-   than `tol` puts the norm past it, so a component-wise test would add nothing.
-   A NaN makes the norm NaN, and every comparison with a NaN is false: the test
-   is `!(norm <= tol)` rather than `norm > tol` so that a NaN is reported, since
-   a kernel that produced one is the result this check most has to show.  The
-   early return does not hide one either: a NaN compares unequal to itself, so
-   two gradient vectors holding one are never `==`. */
-void report_gradient_mismatches(int const mype,
-    Ume::SOA_Idx::Entity const &entity, char const tag, std::string_view label,
-    VEC3V_T const &grad, VEC3V_T const &grad_invert, double const tol) {
-  if (grad == grad_invert)
-    return;
-  for (int i = 0; i < entity.size(); ++i) {
-    if (!(Ume::vectormag(grad[i] - grad_invert[i]) <= tol)) {
-      std::cout << "PE" << mype << ' ' << label << ' ' << tag << i << ' '
-                << entity.mask[i] << ": " << grad[i] << " vs. "
-                << grad_invert[i] << '\n';
-    }
   }
 }
 
