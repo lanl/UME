@@ -25,6 +25,10 @@ which then has to come from GCC 13 or later as well. CI builds UME
 with ubuntu-24.04's g++ 13, and with clang++ against that runner's
 libstdc++.
 
+UME needs Kokkos 4.7.1 or later and, for a CUDA build, CUDA 13.2 or
+later; `doc/testing.md` explains why, and lists the stacks it has been
+validated on.
+
 The primary product of UME is a library and header files, as well as
 some example driver executables.
 
@@ -41,7 +45,7 @@ spack:
     - doxygen
     - git
     - graphviz
-    - kokkos+openmp std=20
+    - kokkos@4.7.1:+openmp std=20
     - openmpi
   packages:
     catch2:

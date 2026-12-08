@@ -33,7 +33,7 @@ permissions:
   contents: read
 
 env:
-  KOKKOS_VERSION: "4.6.02"
+  KOKKOS_VERSION: "4.7.01"
   KOKKOS_CACHE_REV: "1"
 
 jobs:
@@ -242,10 +242,10 @@ jobs:
       || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     env:
-      CUDA_VERSION: "12.9"
-      CUDA_PACKAGE_VERSION: "12-9"
-      CUDA_HOME: /usr/local/cuda-12.9
-      CUDAToolkit_ROOT: /usr/local/cuda-12.9
+      CUDA_VERSION: "13.2"
+      CUDA_PACKAGE_VERSION: "13-2"
+      CUDA_HOME: /usr/local/cuda-13.2
+      CUDAToolkit_ROOT: /usr/local/cuda-13.2
       NVCC_WRAPPER_DEFAULT_COMPILER: g++
     steps:
       - uses: actions/checkout@v5

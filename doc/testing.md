@@ -26,6 +26,39 @@ The unit tests and `ume_mpi` executable were ran in both debug and
 release builds and always with `-DUME_SANITIZE=NO` and `-DUME_SERIAL=NO`
 for each enumerated version of Kokkos for each software stack.
 
+## Minimum versions
+
+UME now requires Kokkos 4.7.1 or later and, for a CUDA build, CUDA 13.2
+or later, and its CMake configuration stops with an error on anything
+older (`cmake/pkgs/KokkosSupport.cmake`):
+
+- Kokkos 4.7.0 and older do not compile against CUDA 13, whose
+  `cudaGraphAddDependencies` and `cudaMemPrefetchAsync` take different
+  arguments. Kokkos 4.7.1 is the first release that supports CUDA 13
+  ([kokkos#8298](https://github.com/kokkos/kokkos/pull/8298)).
+- With CUDA 12.6 (SLES 15-SP5, GH200, Clang 22.1.8, Kokkos 4.7.0 and
+  4.7.1), the Debug build fails five tests that unpack communication
+  buffers on the device (`comm buffers: device and host unpacking agree
+  for every op`, `comm buffers: pack and unpack run where the field is
+  newest`, each for `DBLA_T` and `VEC3A_T`, and `entity comm: a
+  device-side exchange follows the neighbor lists`) with
+  `cudaErrorIllegalAddress`, while the Release build passes. On the same
+  machine with CUDA 13.2, every test passes in both builds with Kokkos
+  4.7.1, 5.0.0, 5.0.2 and 5.1.1. The cause under CUDA 12.6 has not been
+  identified.
+
+The stacks below that list CUDA 12 or a Kokkos older than 4.7.1 were
+validated before UME kept its fields in device memory, and are kept as a
+record; they do not meet these minimums.
+
+An older CMake may not find CUDA 13's CCCL headers, which moved to
+`targets/<arch>/include/cccl`; Kokkos 5.1.1 then fails with
+`'cuda/std/cmath' file not found`. CMake's
+`FindCUDAToolkit` learns that directory by parsing the `SYSTEM_INCLUDES`
+that `nvcc -v` prints, which CMake 3.29.6 does not do. With such a CMake,
+add `-isystem $CUDA_HOME/targets/<arch>/include/cccl` (`sbsa-linux` on
+Grace) to `CMAKE_CXX_FLAGS` when configuring both Kokkos and UME.
+
 ## x86_64
 
 ```
