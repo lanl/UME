@@ -1,9 +1,41 @@
-# A Spack repo for UME's optional dependencies
+# Spack support for UME's dependencies
+
+Two things live here: a sample Spack environment, `spack.yaml`, and the
+package repo it draws on, `spack_repo/ume`.
+
+## The sample environment
+
+`spack.yaml` lists the packages in the top-level README's table of external
+packages, apart from libunwind and libhugetlbfs.
+
+```sh
+spack env create ume scripts/spack-repo/spack.yaml
+spack env activate ume
+spack install
+```
+
+Activating the environment puts its view on `CMAKE_PREFIX_PATH`, and UME's
+CMake needs nothing more than that to find everything in it.
+
+The manifest names the repo by a path relative to itself, so there is no
+`spack repo add` step. `spack env create` copies the manifest into Spack's
+own tree and rewrites that path to an absolute one, so the environment goes
+on pointing at this checkout. Spack 1.3 warns twice of "No repo.yaml found"
+while it does so; the environment it creates is correct.
+
+It is a sample: it pins no compiler and names no externals, which belong to
+the machine and not to UME. Add them to the environment with
+`spack config edit`, and on Linux `spack add libunwind` (Spack's libunwind
+does not build on macOS).
+
+## The package repo
 
 At the moment this holds one package, `mt-kahypar`, because Mt-KaHyPar is not
 in Spack's builtin repo and is not in Homebrew either — and UME's
-`kahypar`/`kahypar-quality` partitioning methods need it. METIS, by contrast,
-is builtin (`spack install metis`) and needs nothing from here.
+`kahypar*` partitioning methods need it. METIS, by contrast, is builtin
+(`spack install metis`) and needs nothing from here.
+
+To use the repo without the sample environment:
 
 ```sh
 spack repo add --scope=user scripts/spack-repo/spack_repo/ume
@@ -28,9 +60,9 @@ transitive TBB link. A build without it is an ordinary configuration: the
 build with g++ on darwin (see below), so with no clang registered the
 concretizer has nothing to choose and fails with that message.
 
-And if you want it *in* an environment that pins its compiler — as UME's own
-`ume` environment does, with `all: require: ...c=gcc-16` — mt-kahypar needs an
-exception, since it cannot satisfy that on darwin:
+And if you want it *in* an environment that pins its compiler to GCC, with
+`all: require: ...c=gcc-16` say, mt-kahypar needs an exception, since it
+cannot satisfy that on darwin:
 
 ```yaml
 packages:
@@ -67,5 +99,5 @@ is in `doc/partitioning-plan.md` under "Phase 4, Mt-KaHyPar".
 ## This is a stopgap
 
 The right home for this recipe is Spack's builtin repo. If `mt-kahypar`
-appears there, delete this directory and drop the `spack repo add` step —
-nothing in UME's CMake refers to it.
+appears there, delete `spack_repo/` and the `repos:` entry in `spack.yaml`,
+and drop the `spack repo add` step — nothing in UME's CMake refers to it.
