@@ -93,6 +93,7 @@ void Entity::read(std::istream &is) {
   read_bin<Comm::Neighbors>(is, mySrcs);
   read_bin(is, subsets);
   skip_line(is);
+  masks_changed();
 }
 
 bool Entity::operator==(Entity const &rhs) const {
@@ -125,6 +126,7 @@ void Entity::resize(int const local, int const total, int const ghost) {
   src_idx.resize(ghost);
   ghost_mask.resize(ghost);
   lsize_ = local;
+  masks_changed();
 }
 
 template <typename FT> void Entity::gather(Comm::Op const op, FT &field) {

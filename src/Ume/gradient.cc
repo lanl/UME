@@ -31,13 +31,13 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
   auto const c_to_z_map = Ume::device_read(mesh.ds->caccess_inta("m:c>z"));
   auto const c_to_p_map = Ume::device_read(mesh.ds->caccess_inta("m:c>p"));
   int const num_local_corners = mesh.corners.local_size();
-  auto const &corner_type = mesh.corners.mask;
+  auto const corner_type = mesh.corners.device_mask();
   auto const corner_volume =
       Ume::device_read(mesh.ds->caccess_dbla("corner_vol"));
   auto const csurf = Ume::device_read(mesh.ds->caccess_vec3a("corner_csurf"));
   auto const point_normal =
       Ume::device_read(mesh.ds->caccess_vec3a("point_norm"));
-  auto const &point_type = mesh.points.mask;
+  auto const point_type = mesh.points.device_mask();
 
   int const pll = mesh.points.size();
   int const pl = mesh.points.local_size();
@@ -53,38 +53,30 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
       point_gradient.data(), point_gradient.size());
   Kokkos::View<const double *, HostSpace> h_zone_field(
       zone_field.data(), zone_field.size());
-  Kokkos::View<const short *, HostSpace> h_corner_type(
-      corner_type.data(), corner_type.size());
   Kokkos::View<Vec3 *, HostSpace> h_zone_gradient(
       zone_gradient.data(), zone_gradient.size());
   Kokkos::View<double *, HostSpace> h_zone_volume(
       zone_volume.data(), zone_volume.size());
   Kokkos::View<double *, HostSpace> h_point_volume(
       point_volume.data(), point_volume.size());
-  Kokkos::View<const short *, HostSpace> h_point_type(
-      point_type.data(), point_type.size());
 
   auto d_point_gradient =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_point_gradient);
   auto d_zone_field =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_zone_field);
 
-  auto d_corner_type =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_corner_type);
   auto d_zone_gradient =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_zone_gradient);
   auto d_zone_volume =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_zone_volume);
 
-  auto d_point_type =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_point_type);
   auto d_point_volume =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_point_volume);
 
   Kokkos::parallel_for(
       "gradzatz-1", Kokkos::RangePolicy<DevExecSpace>(0, cl),
       KOKKOS_LAMBDA(const int c) {
-        if (d_corner_type(c) >= 1) {
+        if (corner_type(c) >= 1) {
           // Only operate on interior corners
           int const z = c_to_z_map(c);
           int const p = c_to_p_map(c);
@@ -115,10 +107,10 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
   Kokkos::parallel_for(
       "gradzatz-2", Kokkos::RangePolicy<DevExecSpace>(0, pl),
       KOKKOS_LAMBDA(const int p) {
-        if (d_point_type(p) > 0) {
+        if (point_type(p) > 0) {
           // Internal point
           d_point_gradient(p) /= d_point_volume(p);
-        } else if (d_point_type(p) == -1) {
+        } else if (point_type(p) == -1) {
           // Mesh boundary point
           double const ppdot = dotprod(d_point_gradient(p), point_normal(p));
           d_point_gradient(p) =
@@ -138,7 +130,7 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
   Kokkos::parallel_for(
       "gradzatz-3", Kokkos::RangePolicy<DevExecSpace>(0, num_local_corners),
       KOKKOS_LAMBDA(const int corner_idx) {
-        if (d_corner_type(corner_idx) >= 1) {
+        if (corner_type(corner_idx) >= 1) {
           // Only operate on interior corners
           int const zone_idx = c_to_z_map(corner_idx);
           ume_atomic_add(&d_zone_volume(zone_idx), corner_volume(corner_idx));
@@ -149,7 +141,7 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
   Kokkos::parallel_for(
       "gradzatz-4", Kokkos::RangePolicy<DevExecSpace>(0, num_local_corners),
       KOKKOS_LAMBDA(const int corner_idx) {
-        if (d_corner_type(corner_idx) >=
+        if (corner_type(corner_idx) >=
             1) { //  continue; // Only operate on interior corners
           int const zone_idx = c_to_z_map(corner_idx);
           int const point_idx = c_to_p_map(corner_idx);

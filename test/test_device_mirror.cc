@@ -18,9 +18,11 @@
   under CUDA they check device memory rather than a host alias.
 */
 
+#include "Ume/SOA_Idx_Mesh.hh"
 #include "Ume/device_mirror.hh"
 #include "Ume/mem_exec_spaces.hh"
 #include <catch2/catch_test_macros.hpp>
+#include <sstream>
 #include <vector>
 
 /* Outside an anonymous namespace: nvcc places limits on the functions an
@@ -94,3 +96,41 @@ TEST_CASE("a debug build sees an in-place write that skipped invalidate",
   REQUIRE(mirror.snapshot_matches(host));
 }
 #endif
+
+/* Each step keeps the length the same, so it is the invalidation being
+   tested and not DeviceMirror's own check of the length. */
+TEST_CASE("an entity's device masks follow masks_changed, resize and read",
+    "[DeviceMirror][mesh]") {
+  Ume::SOA_Idx::Mesh mesh;
+  auto &corners = mesh.corners;
+  corners.resize(4, 4, 0);
+  corners.mask = {1, 2, 3, 4};
+  corners.comm_type = {1, 1, 2, 3};
+  REQUIRE(device_sum(corners.device_mask()) == 10);
+  REQUIRE(device_sum(corners.device_comm_type()) == 7);
+
+  SECTION("masks_changed after an in-place write") {
+    corners.mask[0] = 10;
+    corners.comm_type[3] = 1;
+    corners.masks_changed();
+    REQUIRE(device_sum(corners.device_mask()) == 19);
+    REQUIRE(device_sum(corners.device_comm_type()) == 5);
+  }
+
+  SECTION("resize to the same length, then an in-place write") {
+    corners.resize(4, 4, 0);
+    corners.mask[1] = 20;
+    REQUIRE(device_sum(corners.device_mask()) == 28);
+  }
+
+  SECTION("read into an entity whose device copy is already in use") {
+    std::stringstream iobuf;
+    corners.write(iobuf);
+    Ume::SOA_Idx::Mesh other;
+    other.corners.resize(4, 4, 0);
+    REQUIRE(device_sum(other.corners.device_mask()) == 0);
+    other.corners.read(iobuf);
+    REQUIRE(device_sum(other.corners.device_mask()) == 10);
+    REQUIRE(device_sum(other.corners.device_comm_type()) == 7);
+  }
+}

@@ -18,6 +18,7 @@
 #include "Ume/Comm_Neighbors.hh"
 #include "Ume/Comm_Transport.hh"
 #include "Ume/Datastore.hh"
+#include "Ume/device_mirror.hh"
 #include <iosfwd>
 #include <ranges>
 #include <string>
@@ -173,6 +174,30 @@ struct Entity {
   virtual void resize(int const local, int const total, int const ghost);
   bool operator==(Entity const &rhs) const;
 
+  /*! @name Device copies of mask and comm_type
+
+      For kernels, which read them but never write them. The vectors above
+      are the only real copies; these are snapshots in DevExecMemSpace (see
+      DeviceMirror), uploaded on first use and again after resize(), read(),
+      or masks_changed(). Code that writes `mask` or `comm_type` in place
+      after a kernel may have read them has to call masks_changed(); a Debug
+      build asserts that none skipped it. */
+  ///@{
+  //! A device copy of `mask`
+  DeviceMirror<short>::view_type device_mask() const {
+    return mask_mirror_.view(mask);
+  }
+  //! A device copy of `comm_type`
+  DeviceMirror<int>::view_type device_comm_type() const {
+    return comm_type_mirror_.view(comm_type);
+  }
+  //! Mark the device copies of `mask` and `comm_type` stale
+  void masks_changed() {
+    mask_mirror_.invalidate();
+    comm_type_mirror_.invalidate();
+  }
+  ///@}
+
   /* ds() and comm() are defined in SOA_Entity.cc, where Mesh is complete:
      here it is only forward-declared, and a cast to its Mesh_Base base would
      have to be a reinterpret_cast that ignores the base's offset. */
@@ -191,6 +216,8 @@ struct Entity {
 
 private:
   Mesh *mesh_;
+  DeviceMirror<short> mask_mirror_;
+  DeviceMirror<int> comm_type_mirror_;
   //! The number of local (non-ghost) entities
   int lsize_ = 0;
 };
