@@ -109,7 +109,23 @@ refuse the oversubscription but pages device memory out to the host, and
 `ume_mpi` on the four-rank AggAdv mesh ran 20 to 80 times slower (16 s rather
 than 0.1 s for `gradzatz`). The default is now 1024 MB, and
 `MEMORY_POOL_SIZE_MB` sets another size; at 512 MB the four-rank run was as
-fast as under `CudaUVMSpace` or faster, with identical output.
+fast as under `CudaUVMSpace` or faster, with identical output (measured
+before the gradients became arrays; see below).
+
+Under `CudaUVMSpace` the kernels are far slower on this stack, so it is for
+experiments, not for timings. With `ume_mpi -i 10` on the single-rank AggAdv
+mesh (medians of five runs, `MEMORY_POOL_SIZE_MB=1024`), `gradzatz` takes
+3.6 s per iteration under `CudaUVMSpace` against 8.2 ms under `CudaSpace`,
+and the face areas 280 ms against 4.3 ms, with the same results to within
+GPU rounding (`UME_CHECKSUMS` sums agree to 4e-16 relative). Nsight
+Systems shows no copies in either; the same kernels take about 285 times as
+long (3275 ms against 11.5 ms per iteration). The cost is in kernels that
+touch managed memory -- those that write it most of all -- and it recurs on
+every launch, not only at first touch. Nsight Systems records no
+unified-memory events on WSL2, so that is inferred from the kernel and
+synchronization times rather than observed. A GPU with
+`concurrentManagedAccess`, such as a recent data-center GPU under Linux, may
+behave quite differently; that has not been measured.
 
 ## aarch64
 

@@ -69,7 +69,9 @@ CMake options that are not package-specific include:
 * `UME_DISCRETE_DEVICE_MEMORY=NO` keeps CUDA allocations in unified
   memory (`Kokkos::CudaUVMSpace`) rather than in discrete device memory
   (`Kokkos::CudaSpace`), the default. It has no effect on other
-  backends: HIP and SYCL always use discrete device memory.
+  backends: HIP and SYCL always use discrete device memory. On a GPU
+  without concurrent managed access, such as under WSL2, the kernels
+  run far slower in unified memory; see `doc/testing.md`.
 * `UME_HUGEPAGES=YES` will link with the [HugeTLB
   Pages](https://www.kernel.org/doc/html/latest/admin-guide/mm/hugetlbpage.html)
   library. If properly configured, this can dramatically speed up the
