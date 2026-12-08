@@ -96,7 +96,11 @@ add_library(Ume
   )
 
 # Note: UME_SERIAL is defined in the top-level CMakeLists.txt, so that every
-# target in the project sees the same execution-space typedefs.
+# target in the project sees the same execution-space typedefs.  A project
+# that links an installed Ume has to see them too.
+if (UME_SERIAL)
+  target_compile_definitions(Ume INTERFACE $<INSTALL_INTERFACE:UME_SERIAL>)
+endif()
 
 # Build option to compile and link with LLVM ASAN/UBSAN for
 # developement/debugging purposes only.
@@ -130,7 +134,6 @@ set_target_properties(Ume PROPERTIES
 target_include_directories(Ume
   PUBLIC
   $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src>
-  $<INSTALL_INTERFACE:include/Ume>
   ${LIBUNWIND_INCLUDE_DIRS}
   ${METIS_INCLUDE_DIRS}
   ${KAHYPAR_INCLUDE_DIRS}
@@ -182,7 +185,7 @@ install(TARGETS Ume
   )
 
 install(FILES ${UME_INCLUDE_FILES}
-  DESTINATION include
+  DESTINATION include/Ume
   )
 
 install(EXPORT UmeTargets
@@ -198,12 +201,6 @@ write_basic_package_version_file(
     VERSION ${PACKAGE_VERSION}
     COMPATIBILITY AnyNewerVersion
     )
-
-
-configure_package_config_file(${CMAKE_CURRENT_SOURCE_DIR}/Config.cmake.in
-  "${CMAKE_CURRENT_BINARY_DIR}/UmeConfig.cmake"
-  INSTALL_DESTINATION ${ConfigPackageLocation}
-)
 
 configure_file(UmeConfig.cmake.in UmeConfig.cmake @ONLY)
 
