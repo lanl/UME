@@ -45,31 +45,27 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   int const pl = mesh.points.local_size();
   int const cl = mesh.corners.local_size();
 
-  DBLV_T point_volume(pll, 0.0);
-  DBLV_T zone_volume(mesh.zones.size(), 0.0);
-
   /* The outputs are arrays, zeroed on the device: array_realloc() to the
      extent they already have keeps their allocations and fills the device
      side, so nothing is copied over only to be overwritten. */
   Ume::array_realloc(point_gradient, pll);
   Ume::array_realloc(zone_gradient, mesh.zones.size());
 
-  Kokkos::View<double *, HostSpace> h_zone_volume(
-      zone_volume.data(), zone_volume.size());
-  Kokkos::View<double *, HostSpace> h_point_volume(
-      point_volume.data(), point_volume.size());
+  /* The point volume is summed across ranks, so it is an array with a host
+     side for the exchange to work on; the zone volume never leaves the
+     device, so it is a plain device view, zero-initialized. */
+  DBLA_T point_volume("point_volume", 0);
+  Ume::array_realloc(point_volume, pll);
+  Kokkos::View<double *, DevExecMemSpace> d_zone_volume(
+      "zone_volume", mesh.zones.size());
 
   auto d_point_gradient = Ume::device_write(point_gradient);
+  auto const d_point_volume = Ume::device_write(point_volume);
   /* An array: its device side is copied from the host side only when that was
      modified since, so a field that does not change between calls is copied
      once. */
   auto const d_zone_field = Ume::device_read(zone_field);
 
-  auto d_zone_volume =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_zone_volume);
-
-  auto d_point_volume =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_point_volume);
 
   Kokkos::parallel_for(
       "gradzatz-1", Kokkos::RangePolicy<DevExecSpace>(0, cl),
@@ -86,17 +82,14 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   /* gathscat works on the host side, so "gradzatz-1"'s accumulation has to
      come back from the device before it runs and go out again afterwards;
      otherwise the exchange sums zeros and "gradzatz-2" divides by a volume
-     that never saw its neighbors' contributions.  For the point gradient,
-     an array, the exchange's host_read() and host_write() do that; the point
-     volume is still copied by hand.  Where host and device memory alias,
-     these copies are no-ops. */
-  Kokkos::deep_copy(h_point_volume, d_point_volume);
-
+     that never saw its neighbors' contributions.  The exchange's host_read()
+     and host_write() do that for both arrays, copying only where host and
+     device are separate memory. */
   mesh.points.gathscat(Ume::Comm::Op::SUM, point_volume);
   mesh.points.gathscat(Ume::Comm::Op::SUM, point_gradient);
 
-  Kokkos::deep_copy(d_point_volume, h_point_volume);
-  /* Ask again: the exchange wrote the host side. */
+  /* Ask again: the exchange wrote the host sides. */
+  auto const d_summed_point_volume = Ume::device_read(point_volume);
   d_point_gradient = Ume::device_write(point_gradient);
 
   /*
@@ -109,13 +102,13 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
       KOKKOS_LAMBDA(const int p) {
         if (point_type(p) > 0) {
           // Internal point
-          d_point_gradient(p) /= d_point_volume(p);
+          d_point_gradient(p) /= d_summed_point_volume(p);
         } else if (point_type(p) == -1) {
           // Mesh boundary point
           double const ppdot = dotprod(d_point_gradient(p), point_normal(p));
           d_point_gradient(p) =
               (d_point_gradient(p) - point_normal(p) * ppdot) /
-              d_point_volume(p);
+              d_summed_point_volume(p);
         }
       });
 
