@@ -36,16 +36,16 @@ older (`cmake/pkgs/KokkosSupport.cmake`):
   `cudaGraphAddDependencies` and `cudaMemPrefetchAsync` take different
   arguments. Kokkos 4.7.1 is the first release that supports CUDA 13
   ([kokkos#8298](https://github.com/kokkos/kokkos/pull/8298)).
-- With CUDA 12.6 (SLES 15-SP5, GH200, Clang 22.1.8, Kokkos 4.7.0 and
-  4.7.1), the Debug build fails five tests that unpack communication
+- With CUDA 12.6 (GH200, Clang 22.1.8, Kokkos 4.7.0 and 4.7.1), the
+  Debug build fails five tests that unpack communication
   buffers on the device (`comm buffers: device and host unpacking agree
   for every op`, `comm buffers: pack and unpack run where the field is
   newest`, each for `DBLA_T` and `VEC3A_T`, and `entity comm: a
   device-side exchange follows the neighbor lists`) with
-  `cudaErrorIllegalAddress`, while the Release build passes. On the same
-  machine with CUDA 13.2, every test passes in both builds with Kokkos
-  4.7.1, 5.0.0, 5.0.2 and 5.1.1. The cause under CUDA 12.6 has not been
-  identified.
+  `cudaErrorIllegalAddress`, while the Release build passes. With CUDA
+  13.2 (the SLES 15-SP7 GH200 stack below), every test passes in both
+  builds with Kokkos 4.7.1, 5.0.0, 5.0.2 and 5.1.1. The cause under CUDA
+  12.6 has not been identified.
 
 The stacks below that list CUDA 12 or a Kokkos older than 4.7.1 were
 validated before UME kept its fields in device memory, and are kept as a
@@ -158,7 +158,8 @@ every launch, not only at first touch. Nsight Systems records no
 unified-memory events on WSL2, so that is inferred from the kernel and
 synchronization times rather than observed. A GPU with
 `concurrentManagedAccess`, such as a recent data-center GPU under Linux, may
-behave quite differently; that has not been measured.
+behave quite differently; on the SLES 15-SP7 GH200 stack it does (see that
+entry).
 
 ## aarch64
 
@@ -282,6 +283,39 @@ NVIDIA Linux Driver: 560.35.03
 Kokkos: 4.6.2, 4.7.0, 4.7.1, 5.0.0, 5.0.2, 5.1.1
 MPI: OpenMPI v5.0.6 (MPI 3.1)
 ```
+
+```
+OS: SLES 15-SP7
+Kernel: 6.4.0-150700.53.90-64kb
+ldd (GNU libc) 2.38
+CPU: Neoverse-V2
+GPU: NVIDIA GH200 120GB (x4)
+Host/MPI compiler: clang version 22.1.8
+Device compiler: clang version 22.1.8
+CUDA Runtime (cudart): 13.2.51
+NVIDIA Linux Driver: 595.71.05
+Kokkos: 4.7.1, 5.0.0, 5.0.2, 5.1.1
+MPI: OpenMPI v5.0.6 (MPI 3.1)
+```
+
+NOTE: Kokkos 5.1.1 needs `-isystem $CUDA_HOME/targets/sbsa-linux/include/cccl`
+in `CMAKE_CXX_FLAGS`, for Kokkos and for UME, with this stack's CMake
+(3.29.6); see "Minimum versions". The kernel uses 64 KiB pages.
+
+NOTE: Unlike the WSL2 stack, `CudaUVMSpace` is as fast as `CudaSpace`
+here with one rank, and within a factor of two with four. These GPUs
+report `concurrentManagedAccess`, pageable memory access through the host
+page tables, and host-native atomics. With `ume_mpi -i
+10` on the single-rank AggAdv mesh (medians of five interleaved runs,
+`MEMORY_POOL_SIZE_MB=1024`, Kokkos 5.1.1), `gradzatz` takes 1.34 ms per
+iteration under `CudaUVMSpace` against 1.35 ms under `CudaSpace`, and the
+face areas 0.61 ms in both. On the four-rank mesh with a GPU per rank it
+takes 1.05 ms against 0.80 ms, and with the four ranks sharing one GPU
+12.75 ms against 7.27 ms. The `UME_CHECKSUMS` sums agree with the
+host-only build to 2.1e-14 relative. Over a whole four-rank `-i 11` run,
+Nsight Systems traces at most 126 GPU page faults and 53 MB of
+device-to-host migration, summed over the ranks, and none host-to-device;
+as far as Nsight can see, the managed fields stay where they are.
 
 ## Tests whose failure needs a Debug build
 
