@@ -30,6 +30,7 @@ set(UME_INCLUDE_FILES
   Timer.hh
   VecN.hh
   atomic_add.hh
+  device_mirror.hh
   face_area.hh
   gradient.hh
   renumbering.hh

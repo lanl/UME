@@ -45,6 +45,7 @@ catch_discover_tests(ume_tests PROPERTIES TIMEOUT 120)
 add_executable(ume_gpu_tests
   test_array_io.cc
   test_atomic_add.cc
+  test_device_mirror.cc
   test_mem_pool.cc
   test_mesh.cc
   test_scratch_arrays.cc
