@@ -51,13 +51,23 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   Ume::array_realloc(point_gradient, pll);
   Ume::array_realloc(zone_gradient, mesh.zones.size());
 
-  /* The point volume is summed across ranks, so it is an array with a host
-     side for the exchange to work on; the zone volume never leaves the
-     device, so it is a plain device view, zero-initialized. */
-  DBLA_T point_volume("point_volume", 0);
-  Ume::array_realloc(point_volume, pll);
-  Kokkos::View<double *, DevExecMemSpace> d_zone_volume(
-      "zone_volume", mesh.zones.size());
+  /* Scratch, from the memory pool, zeroed: no cudaMalloc per call. The zone
+     volume never leaves the device. The point volume is summed across
+     ranks, so it has to be an array for the exchange: a DualView that adopts
+     the pool block as its device side, with a host side for the exchange to
+     fall back on (the same allocation where host and device share memory).
+     Adopting marks both sides current, but only the device side was zeroed,
+     so it is marked modified. The pool blocks live as long as these
+     handles, which outlive every use of the views. */
+  auto const zone_volume_block =
+      NewArrayRank1<double>("zone_volume", mesh.zones.size());
+  auto const point_volume_block = NewArrayRank1<double>("point_volume", pll);
+  DBLA_T::t_dev const point_volume_device(point_volume_block);
+  DBLA_T point_volume(point_volume_device,
+      Kokkos::create_mirror_view(
+          Kokkos::WithoutInitializing, point_volume_device));
+  point_volume.modify_device();
+  auto const d_zone_volume = zone_volume_block;
 
   auto d_point_gradient = Ume::device_write(point_gradient);
   auto const d_point_volume = Ume::device_write(point_volume);
