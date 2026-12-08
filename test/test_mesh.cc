@@ -218,7 +218,7 @@ TEST_CASE("an empty mesh can still derive its variables", "[mesh]") {
 
   /* calc_face_area fills a caller-sized output, so there is nothing to check
      beyond surviving the call. */
-  Ume::DS_Types::DBLV_T face_area;
+  Ume::DS_Types::DBLA_T face_area("face_area", 0);
   Ume::calc_face_area(mesh, face_area);
 }
 
@@ -227,8 +227,9 @@ namespace {
 /* The number of faces whose area is not `reference` to rounding.  Concurrent
    atomic adds may sum a face's sides in any order, so the comparison is not
    exact. */
-std::size_t count_wrong_areas(Ume::DS_Types::DBLV_T const &face_area,
-    Ume::DS_Types::DBLV_T const &reference) {
+template <class FaceAreas>
+std::size_t count_wrong_areas(
+    FaceAreas const &face_area, Ume::DS_Types::DBLV_T const &reference) {
   std::size_t wrong = 0;
   for (std::size_t f = 0; f < reference.size(); ++f)
     if (!(std::abs(face_area[f] - reference[f]) <= 1e-12 * reference[f]))
@@ -347,12 +348,13 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
   doubled[0] *= 2.0;
   REQUIRE(count_wrong_areas(doubled, reference) == 1);
 
-  Ume::DS_Types::DBLV_T face_area(nface);
+  Ume::DS_Types::DBLA_T face_area("face_area", nface);
   for (int rep = 0; rep < repetitions; ++rep) {
-    std::fill(face_area.begin(), face_area.end(), -1.0);
+    /* On the host side, so that a result the kernel never wrote shows. */
+    Kokkos::deep_copy(Ume::host_overwrite(face_area), -1.0);
     Ume::calc_face_area(mesh, face_area);
     INFO("repetition " << rep);
-    CHECK(count_wrong_areas(face_area, reference) == 0);
+    CHECK(count_wrong_areas(Ume::host_read(face_area), reference) == 0);
   }
 }
 

@@ -259,9 +259,8 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
     std::cout << "Computing face areas..." << std::endl;
 
   /* Do a face area computation on the mesh making use of the MPI comm
-   * stencil. First create a result vector and initialize to an
-   * impossible value. */
-  DBLV_T face_area(mesh.faces.size(), -100000.0);
+   * stencil, into a result array sized to the faces. */
+  DBLA_T face_area("face_area", mesh.faces.size());
   Ume::Timer face_time;
   Ume::calc_face_area(mesh, face_area);
   face_time.start();

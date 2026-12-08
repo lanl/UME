@@ -20,9 +20,9 @@
 namespace Ume {
 
 using Mesh = SOA_Idx::Mesh;
-using DBLV_T = DS_Types::DBLV_T;
+using DBLA_T = DS_Types::DBLA_T;
 
-void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
+void calc_face_area(Mesh &mesh, DBLA_T &face_area) {
   /* The masks are host vectors with device copies that are uploaded once and
      kept until the masks change. */
   auto const side_type = mesh.sides.device_mask();
@@ -36,13 +36,10 @@ void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
 
   int const sl = mesh.sides.local_size();
 
-  std::fill(face_area.begin(), face_area.end(), 0.0);
-
-  Kokkos::View<double *, HostSpace> h_face_area(
-      face_area.data(), face_area.size());
-
-  auto d_face_area =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_face_area);
+  /* The output is an array the caller sized, zeroed here on the device: every
+     element is about to be rewritten, so nothing is copied over first. */
+  auto const d_face_area = Ume::device_overwrite(face_area);
+  Kokkos::deep_copy(d_face_area, 0.0);
 
   Kokkos::parallel_for(
       "face_area", Kokkos::RangePolicy<DevExecSpace>(0, sl),
@@ -62,8 +59,7 @@ void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
         }
       });
 
-  Kokkos::deep_copy(h_face_area, d_face_area);
-
+  /* On the device: the kernel left the device side newest. */
   mesh.faces.scatter(face_area);
 }
 
