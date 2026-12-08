@@ -550,6 +550,33 @@ set_tests_properties(scale_mesh_bad_scale_before_read PROPERTIES TIMEOUT 90)
 
 # ume_serial driver tests
 
+# Every failure ume_serial reports has to be its exit status as well: a
+# command line that names no mesh, one that names none once the --kokkos-*
+# arguments are stripped, and a file that cannot be opened.
+add_test(NAME ume_serial_no_arguments
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_serial>
+    -DSTATUS=1
+    "-DEXPECT=Usage: ume_serial "
+    ${_exit_status_check})
+add_test(NAME ume_serial_only_kokkos_args
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_serial>
+    -DARGS=--kokkos-num-threads=1
+    -DSTATUS=1
+    "-DEXPECT=Usage: ume_serial "
+    ${_exit_status_check})
+add_test(NAME ume_serial_unopenable_mesh
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_serial>
+    -DARGS=${CMAKE_CURRENT_BINARY_DIR}/no-such-mesh.ume
+    -DSTATUS=1
+    "-DEXPECT=Unable to open file \"[^\"]*/no-such-mesh\\.ume\" for reading\\."
+    ${_exit_status_check})
+set_tests_properties(
+  ume_serial_no_arguments ume_serial_only_kokkos_args
+  ume_serial_unopenable_mesh PROPERTIES TIMEOUT 90)
+
 # A rank file that ends early has to fail the run as one that cannot be
 # opened does: ume_serial checked only the open, read the file as far as it
 # went and computed on it, and exited 0.  The cut is scale_mesh_truncated_mesh's.
