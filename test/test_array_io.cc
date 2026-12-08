@@ -281,6 +281,25 @@ TEST_CASE(
   REQUIRE(device_sum(v) == 0);
 }
 
+TEST_CASE("array_realloc zeroes a Vec3 array field", "[VEC3A_T][sync]") {
+  /* Vec3's default constructor leaves its components uninitialized, so
+     Kokkos's own initialization of a new allocation, and its fill with
+     value_type{} on a realloc to the same extent, would leave garbage. */
+  VEC3A_T v("v", 0);
+  for (int const n : {4, 4, 6}) { // grow from empty, keep, grow
+    {
+      auto const h = Ume::host_overwrite(v);
+      for (std::size_t i = 0; i < h.extent(0); ++i)
+        h(i) = Vec3(7.0);
+    }
+    Ume::array_realloc(v, n);
+    REQUIRE(device_component_sum(v) == 0.0);
+    auto const h = Ume::host_read(std::as_const(v));
+    for (int i = 0; i < n; ++i)
+      REQUIRE(h(i) == Vec3(0.0));
+  }
+}
+
 TEST_CASE("a field read from a stream reaches a device kernel",
     "[INTA_T][sync][IO]") {
   /* A Datastore entry starts as a default-constructed DualView, which has no

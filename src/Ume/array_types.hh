@@ -259,14 +259,19 @@ template <typename F> std::size_t field_size(F const &field) {
 }
 
 //! Reallocate a field to `len` zeroed elements, discarding its contents
-/*! Kokkos::realloc() of a DualView to the extent it already has zeroes only
-    the device side and then marks both sides current, leaving the host side
-    holding the old contents as though they were synced. Marking the device
-    side modified afterwards makes the next host access copy the zeros over.
-    Callers that go on to fill every element on the host ask for
-    host_overwrite() next, which drops that mark again. */
+/*! The zero is `T(0)`, filled on the device side, rather than Kokkos's own
+    initialization: that value-initializes each element, and Vec3's default
+    constructor leaves its components uninitialized, so a new allocation and,
+    on a realloc to the same extent, the fill with `value_type{}` would both be
+    garbage. Kokkos::realloc() to the same extent also marks both sides
+    current, leaving the host side holding the old contents as though they
+    were synced; marking the device side modified afterwards makes the next
+    host access copy the zeros over. Callers that go on to fill every element
+    on the host ask for host_overwrite() next, which drops that mark again. */
 template <Rank1DualView F> void array_realloc(F &field, size_t const len) {
-  Kokkos::realloc(field, len);
+  using T = typename F::non_const_value_type;
+  Kokkos::realloc(Kokkos::WithoutInitializing, field, len);
+  Kokkos::deep_copy(field.view_device(), T(0));
   field.modify_device();
 }
 
