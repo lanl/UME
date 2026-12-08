@@ -123,6 +123,92 @@ TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
   CHECK(comm_buffers_test::device_sum(field) == 1.0 + 3.0 + 5.0 + 2.0 + 6.0);
 }
 
+namespace {
+
+/*! An array field of `n` elements, element i built from the base value
+    `value(i)`, written on the host side. */
+template <class Field, class Value>
+Field filled(std::size_t const n, Value const value) {
+  using Elem = typename Field::non_const_value_type;
+  using Base = typename DS_Type_Info<Field>::base_type;
+  Field field("field", n);
+  auto const h = Ume::host_overwrite(field);
+  for (std::size_t i = 0; i < n; ++i)
+    h(i) = Elem(static_cast<Base>(value(i)));
+  return field;
+}
+
+/* Remotes that share entities: 2 is sent by all three and 4 by two, so an
+   unpack has to combine them, in remote order. */
+Neighbors overlapping_remotes() {
+  return Neighbors{{1, {0, 2, 4}}, {3, {2, 5}}, {5, {4, 2, 7}}};
+}
+
+} // namespace
+
+TEMPLATE_TEST_CASE("comm buffers: device and host packing fill the same "
+                   "buffer",
+    "[comm][sync]", DS_Types::DBLA_T, DS_Types::VEC3A_T) {
+  using Field = TestType;
+  Field const field =
+      filled<Field>(8, [](std::size_t i) { return 1.5 * (i + 1); });
+  Buffers<Field> on_host{overlapping_remotes()};
+  Buffers<Field> on_device{overlapping_remotes()};
+  on_host.pack_host(field);
+  on_device.pack_device(field);
+  REQUIRE(on_host.buf == on_device.buf);
+}
+
+TEMPLATE_TEST_CASE("comm buffers: device and host unpacking agree for every "
+                   "op",
+    "[comm][sync]", DS_Types::DBLA_T, DS_Types::VEC3A_T) {
+  using Field = TestType;
+  using Base = typename DS_Type_Info<Field>::base_type;
+  auto const original = [](std::size_t i) { return 2.0 * (i + 1); };
+  Buffers<Field> bufs{overlapping_remotes()};
+  /* Buffer values on both sides of the field's, so that MAX and MIN keep
+     some of each, and that are not exact in binary, so that SUM's order of
+     combination shows in the last bit. */
+  for (std::size_t j = 0; j < bufs.buf.size(); ++j)
+    bufs.buf[j] = static_cast<Base>(0.1 * (j % 2 == 0 ? 37 + j : 3 + j));
+
+  for (Op const op : {Op::OVERWRITE, Op::MAX, Op::MIN, Op::SUM}) {
+    CAPTURE(static_cast<int>(op));
+    Field on_host = filled<Field>(8, original);
+    Field on_device = filled<Field>(8, original);
+    bufs.unpack_host(on_host, op);
+    bufs.unpack_device(on_device, op);
+    REQUIRE(Ume::array_equal(on_host, on_device));
+    // Positive control: the unpack changed something.
+    REQUIRE_FALSE(Ume::array_equal(on_host, filled<Field>(8, original)));
+  }
+}
+
+TEMPLATE_TEST_CASE("comm buffers: pack and unpack run where the field is "
+                   "newest",
+    "[comm][sync]", DS_Types::DBLA_T, DS_Types::VEC3A_T) {
+  using Field = TestType;
+  if constexpr (Field::impl_dualview_is_single_device) {
+    SKIP("host and device sides are one allocation, so there is no newest");
+  } else {
+    Buffers<Field> bufs{overlapping_remotes()};
+    Field field = filled<Field>(8, [](std::size_t i) { return 1.0 + i; });
+
+    /* Device side newest: neither call may bring the host side up to date. */
+    (void)Ume::device_write(field);
+    bufs.pack(field);
+    CHECK(field.need_sync_host());
+    bufs.unpack(field, Op::SUM);
+    CHECK(field.need_sync_host());
+
+    /* Host side newest: the unpack marks the host side. */
+    (void)Ume::host_write(field);
+    bufs.pack(field);
+    bufs.unpack(field, Op::SUM);
+    CHECK(field.need_sync_device());
+  }
+}
+
 TEST_CASE(
     "comm buffers: every component of a Vec3 gets its own slot", "[comm]") {
   /* `pack` has to advance the buffer cursor by the whole element.  When it did

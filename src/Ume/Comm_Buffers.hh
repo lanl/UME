@@ -76,14 +76,34 @@ public:
   size_t const *buf2ent() const { return b2e_m.data(); }
 
   //! Fill the buffer from an entity-wide field
-  /*! Convenience implementation.  If you are doing a GPU implementation, it is
-    probably better to move this operation to the GPU, so that you don't have
-     to move the entire field to the host and back. */
+  /*! On whichever side holds the field's newest contents: the device, for an
+      array field whose device side was modified since its host side was
+      current, so that the field stays on the device and only the buffer is
+      copied to the host for the transport; the host otherwise -- every
+      std::vector field, and every field in a build whose host and device
+      are one memory space. */
   void pack(T const &entity_field);
   //! Scatter from buffer to field, combining field elements with Op
   /*! You may be getting values for a single element from multiple remotes, so
-      Op is used to combine those with the existing value. */
+      Op is used to combine those with the existing value.  On the same side as
+      pack(), by the same rule. */
   void unpack(T &entity_field, Op op);
+
+  //! pack() on the host, whatever the field is
+  void pack_host(T const &entity_field);
+  //! unpack() on the host, whatever the field is
+  void unpack_host(T &entity_field, Op op);
+  //! pack() in a device kernel, for an array field
+  void pack_device(T const &entity_field)
+    requires Rank1DualView<T>;
+  //! unpack() in device kernels, for an array field
+  /*! One kernel per remote, in remote order.  An entity appears at most once
+      in a remote's list, so no two entries of one kernel write the same
+      element, and an element that several remotes send combines their values
+      in remote order, as unpack_host() does: the results are the same, bit
+      for bit, with no atomics. */
+  void unpack_device(T &entity_field, Op op)
+    requires Rank1DualView<T>;
 
 public:
   //! Information for one remote process

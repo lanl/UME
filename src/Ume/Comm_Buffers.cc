@@ -16,7 +16,13 @@
 */
 
 #include "Ume/Comm_Buffers.hh"
+#include "Ume/mem_exec_spaces.hh"
+#include <Kokkos_Core.hpp>
 #include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <type_traits>
+#include <vector>
 
 namespace Ume {
 namespace Comm {
@@ -43,13 +49,159 @@ Buffers<T>::Buffers(Neighbors const &neighs) : remotes{neighs.size()} {
   buf.resize(count * entries_per_elem);
 }
 
-/* NOTE: both of these index the field element-wise on the host, so they go
+namespace detail {
+
+//! Component `k` of a field element: the element itself for a scalar
+template <class E>
+KOKKOS_INLINE_FUNCTION auto &component(E &element, int const k) {
+  if constexpr (std::is_scalar_v<std::remove_const_t<E>>) {
+    (void)k;
+    return element;
+  } else {
+    return element[k];
+  }
+}
+
+//! The buffer-to-entity map, copied to the device
+inline Kokkos::View<size_t const *, DevExecMemSpace> device_map(
+    std::vector<size_t> const &b2e) {
+  Kokkos::View<size_t *, DevExecMemSpace> map(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "Comm::Buffers::map"),
+      b2e.size());
+  Kokkos::deep_copy(map,
+      Kokkos::View<size_t const *, HostSpace, Kokkos::MemoryUnmanaged>(
+          b2e.data(), b2e.size()));
+  return map;
+}
+
+/* The kernels are in free functions rather than in the members: nvcc places
+   limits on the functions an extended (device) lambda may be defined in. */
+
+template <class F, class B>
+void pack_device(
+    F const &field, std::vector<size_t> const &b2e, std::vector<B> &buf) {
+  using E = typename F::non_const_value_type;
+  constexpr int len = static_cast<int>(DS_Type_Info<F>::elem_len);
+  auto const d_field = Ume::device_read(field);
+  auto const d_map = device_map(b2e);
+  Kokkos::View<B *, DevExecMemSpace> d_buf(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "Comm::Buffers::buf"),
+      buf.size());
+  Kokkos::parallel_for(
+      "Comm::Buffers::pack",
+      Kokkos::RangePolicy<DevExecSpace>(0, static_cast<int64_t>(b2e.size())),
+      KOKKOS_LAMBDA(int64_t const i) {
+        E const &element = d_field(d_map(i));
+        for (int k = 0; k < len; ++k)
+          d_buf(i * len + k) = component(element, k);
+      });
+  /* Blocking: the transport reads the host buffer next. */
+  Kokkos::deep_copy(Kokkos::View<B *, HostSpace, Kokkos::MemoryUnmanaged>(
+                        buf.data(), buf.size()),
+      d_buf);
+}
+
+template <class F, class B, class R>
+void unpack_device(F &field, std::vector<R> const &remotes,
+    std::vector<size_t> const &b2e, std::vector<B> const &buf, Op const op) {
+  using E = typename F::non_const_value_type;
+  constexpr int len = static_cast<int>(DS_Type_Info<F>::elem_len);
+#ifndef NDEBUG
+  /* What makes one kernel per remote race-free. */
+  for (R const &r : remotes) {
+    auto const first =
+        b2e.begin() + static_cast<std::ptrdiff_t>(r.buf_offset / len);
+    std::vector<size_t> entities(first, first + r.buf_len / len);
+    std::ranges::sort(entities);
+    assert(std::ranges::adjacent_find(entities) == entities.end() &&
+        "an entity listed twice for one remote");
+  }
+#endif
+  /* Only the exchanged entries are written, so the rest have to be current
+     on the device side too: device_write(), not device_overwrite(). */
+  auto const d_field = Ume::device_write(field);
+  auto const d_map = device_map(b2e);
+  Kokkos::View<B *, DevExecMemSpace> d_buf(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "Comm::Buffers::buf"),
+      buf.size());
+  Kokkos::deep_copy(d_buf,
+      Kokkos::View<B const *, HostSpace, Kokkos::MemoryUnmanaged>(
+          buf.data(), buf.size()));
+  for (R const &r : remotes) {
+    auto const first = static_cast<int64_t>(r.buf_offset / len);
+    auto const last = first + static_cast<int64_t>(r.buf_len / len);
+    Kokkos::parallel_for(
+        "Comm::Buffers::unpack", Kokkos::RangePolicy<DevExecSpace>(first, last),
+        KOKKOS_LAMBDA(int64_t const i) {
+          E val;
+          for (int k = 0; k < len; ++k)
+            component(val, k) = d_buf(i * len + k);
+          E &element = d_field(d_map(i));
+          /* The host loop's std::max(element, val) and std::min(element,
+             val), spelled out for the device. */
+          switch (op) {
+          case Op::MAX:
+            if (element < val)
+              element = val;
+            break;
+          case Op::MIN:
+            if (val < element)
+              element = val;
+            break;
+          case Op::OVERWRITE:
+            element = val;
+            break;
+          case Op::SUM:
+            element += val;
+            break;
+          }
+        });
+  }
+}
+
+} // namespace detail
+
+template <class T> void Buffers<T>::pack(T const &field) {
+  if constexpr (Rank1DualView<T>) {
+    if (field.need_sync_host()) {
+      pack_device(field);
+      return;
+    }
+  }
+  pack_host(field);
+}
+
+template <class T> void Buffers<T>::unpack(T &field, Op op) {
+  if constexpr (Rank1DualView<T>) {
+    if (field.need_sync_host()) {
+      unpack_device(field, op);
+      return;
+    }
+  }
+  unpack_host(field, op);
+}
+
+template <class T>
+void Buffers<T>::pack_device(T const &field)
+  requires Rank1DualView<T>
+{
+  detail::pack_device(field, b2e_m, buf);
+}
+
+template <class T>
+void Buffers<T>::unpack_device(T &field, Op op)
+  requires Rank1DualView<T>
+{
+  detail::unpack_device(field, remotes, b2e_m, buf, op);
+}
+
+/* NOTE: the host forms index the field element-wise on the host, so they go
    through Ume::host_read() and Ume::host_write(). Those are the identity for
    the std::vector field types; for an array field (DBLA_T, VEC3A_T) they give
    its host side, synced from the device side first if that is newer, and
    host_write() marks the host side modified so that the device side is
    brought up to date when a kernel next reads it. */
-template <class T> void Buffers<T>::pack(T const &field) {
+template <class T> void Buffers<T>::pack_host(T const &field) {
   const size_t N = num_entries();
   base_type *buf = get_buf();
   size_t const *map = buf2ent();
@@ -61,7 +213,7 @@ template <class T> void Buffers<T>::pack(T const &field) {
   }
 }
 
-template <class T> void Buffers<T>::unpack(T &field, Op op) {
+template <class T> void Buffers<T>::unpack_host(T &field, Op op) {
   const size_t N = num_entries();
   base_type const *buf = get_buf();
   size_t const *map = buf2ent();
