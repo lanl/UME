@@ -71,6 +71,7 @@ using Mesh = Ume::SOA_Idx::Mesh;
 using DBLV_T = typename Ume::DS_Types::DBLV_T;
 using DBLA_T = typename Ume::DS_Types::DBLA_T;
 using VEC3V_T = typename Ume::DS_Types::VEC3V_T;
+using VEC3A_T = typename Ume::DS_Types::VEC3A_T;
 using VEC3_T = typename Ume::DS_Types::VEC3_T;
 
 namespace {
@@ -79,11 +80,11 @@ bool read_mesh(char const *const basename, int const mype, Mesh &mesh);
 // Unused: its call in main is commented out.
 [[maybe_unused]] bool test_point_gathscat(Mesh &mesh);
 void check_gradzatz_diffs(Mesh const &mesh, int const &centered_zone_index,
-    VEC3V_T const &zgrad, VEC3V_T const &zgrad_invert, VEC3V_T const &pgrad,
-    VEC3V_T const &pgrad_invert);
+    VEC3A_T const &zgrad, VEC3A_T const &zgrad_invert, VEC3A_T const &pgrad,
+    VEC3A_T const &pgrad_invert);
 void report_gradient_mismatches(int const mype,
     Ume::SOA_Idx::Entity const &entity, char const tag, std::string_view label,
-    VEC3V_T const &grad, VEC3V_T const &grad_invert, double const tol);
+    VEC3A_T const &grad, VEC3A_T const &grad_invert, double const tol);
 bool checksums_requested();
 template <class Field>
 void print_checksum(int const mype, char const *const name, Field const &field);
@@ -227,7 +228,7 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
    * Here we run the computation once to initialize mesh structures
    * and time only the second run. We then run the same computations
    * using inverted connectivities. */
-  VEC3V_T pgrad, zgrad;
+  VEC3A_T pgrad("pgrad", 0), zgrad("zgrad", 0);
   Ume::Timer orig_time;
   Ume::gradzatz(mesh, zfield, zgrad, pgrad);
   orig_time.start();
@@ -236,7 +237,7 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
   }
   orig_time.stop();
 
-  VEC3V_T pgrad_invert, zgrad_invert;
+  VEC3A_T pgrad_invert("pgrad_invert", 0), zgrad_invert("zgrad_invert", 0);
   Ume::Timer invert_time;
   Ume::gradzatz_invert(mesh, zfield, zgrad_invert, pgrad_invert);
   invert_time.start();
@@ -405,8 +406,8 @@ bool test_point_gathscat(Mesh &mesh) {
 }
 
 void check_gradzatz_diffs(Mesh const &mesh, int const &centered_zone_index,
-    VEC3V_T const &zgrad, VEC3V_T const &zgrad_invert, VEC3V_T const &pgrad,
-    VEC3V_T const &pgrad_invert) {
+    VEC3A_T const &zgrad, VEC3A_T const &zgrad_invert, VEC3A_T const &pgrad,
+    VEC3A_T const &pgrad_invert) {
   auto const &kztyp = mesh.zones.mask;
 
   constexpr double tol = 1e-6;
@@ -418,17 +419,19 @@ void check_gradzatz_diffs(Mesh const &mesh, int const &centered_zone_index,
   auto const &z2pz = mesh.ds->caccess_intrr("m:z>pz");
   auto const &z2p = mesh.ds->caccess_intrr("m:z>p");
   auto const &kptyp = mesh.points.mask;
+  auto const h_zgrad = Ume::host_read(zgrad);
+  auto const h_pgrad = Ume::host_read(pgrad);
   std::vector<int> grad_zones;
   for (int z = 0; z < mesh.zones.size(); ++z) {
     if (z == centered_zone_index || kztyp[z] < 1)
       continue;
-    if (zgrad[z] != 0.0)
+    if (h_zgrad(z) != 0.0)
       grad_zones.push_back(z);
   }
 
   std::vector<int> grad_points;
   for (int p = 0; p < mesh.points.size(); ++p) {
-    if (kptyp[p] > 0 && pgrad[p] != 0.0)
+    if (kptyp[p] > 0 && h_pgrad(p) != 0.0)
       grad_points.push_back(p);
   }
 
@@ -458,19 +461,19 @@ void check_gradzatz_diffs(Mesh const &mesh, int const &centered_zone_index,
    than `tol` puts the norm past it, so a component-wise test would add nothing.
    A NaN makes the norm NaN, and every comparison with a NaN is false: the test
    is `!(norm <= tol)` rather than `norm > tol` so that a NaN is reported, since
-   a kernel that produced one is the result this check most has to show.  The
-   early return does not hide one either: a NaN compares unequal to itself, so
-   two gradient vectors holding one are never `==`. */
+   a kernel that produced one is the result this check most has to show.
+   There is no early return for two equal gradients: on arrays `==` would
+   compare the handles, not the contents. */
 void report_gradient_mismatches(int const mype,
     Ume::SOA_Idx::Entity const &entity, char const tag, std::string_view label,
-    VEC3V_T const &grad, VEC3V_T const &grad_invert, double const tol) {
-  if (grad == grad_invert)
-    return;
+    VEC3A_T const &grad, VEC3A_T const &grad_invert, double const tol) {
+  auto const h_grad = Ume::host_read(grad);
+  auto const h_grad_invert = Ume::host_read(grad_invert);
   for (int i = 0; i < entity.size(); ++i) {
-    if (!(Ume::vectormag(grad[i] - grad_invert[i]) <= tol)) {
+    if (!(Ume::vectormag(h_grad(i) - h_grad_invert(i)) <= tol)) {
       std::cout << "PE" << mype << ' ' << label << ' ' << tag << i << ' '
-                << entity.mask[i] << ": " << grad[i] << " vs. "
-                << grad_invert[i] << '\n';
+                << entity.mask[i] << ": " << h_grad(i) << " vs. "
+                << h_grad_invert(i) << '\n';
     }
   }
 }

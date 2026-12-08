@@ -22,10 +22,11 @@ namespace Ume {
 using DBLV_T = DS_Types::DBLV_T;
 using DBLA_T = DS_Types::DBLA_T;
 using VEC3V_T = DS_Types::VEC3V_T;
+using VEC3A_T = DS_Types::VEC3A_T;
 using VEC3_T = DS_Types::VEC3_T;
 
 void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
-    VEC3V_T &zone_gradient, VEC3V_T &point_gradient) {
+    VEC3A_T &zone_gradient, VEC3A_T &point_gradient) {
   /* NOTE: m:c>z, m:c>p, corner_vol, corner_csurf and point_norm are array
      fields, so the kernels below read their device sides directly; those are
      copied from the host side only when it was modified since. */
@@ -45,29 +46,25 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   int const cl = mesh.corners.local_size();
 
   DBLV_T point_volume(pll, 0.0);
-  point_gradient.assign(pll, VEC3_T(0.0));
-
   DBLV_T zone_volume(mesh.zones.size(), 0.0);
-  zone_gradient.assign(mesh.zones.size(), VEC3_T(0.0));
 
-  Kokkos::View<Vec3 *, HostSpace> h_point_gradient(
-      point_gradient.data(), point_gradient.size());
-  Kokkos::View<Vec3 *, HostSpace> h_zone_gradient(
-      zone_gradient.data(), zone_gradient.size());
+  /* The outputs are arrays, zeroed on the device: array_realloc() to the
+     extent they already have keeps their allocations and fills the device
+     side, so nothing is copied over only to be overwritten. */
+  Ume::array_realloc(point_gradient, pll);
+  Ume::array_realloc(zone_gradient, mesh.zones.size());
+
   Kokkos::View<double *, HostSpace> h_zone_volume(
       zone_volume.data(), zone_volume.size());
   Kokkos::View<double *, HostSpace> h_point_volume(
       point_volume.data(), point_volume.size());
 
-  auto d_point_gradient =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_point_gradient);
+  auto d_point_gradient = Ume::device_write(point_gradient);
   /* An array: its device side is copied from the host side only when that was
      modified since, so a field that does not change between calls is copied
      once. */
   auto const d_zone_field = Ume::device_read(zone_field);
 
-  auto d_zone_gradient =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_zone_gradient);
   auto d_zone_volume =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_zone_volume);
 
@@ -86,19 +83,21 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
         }
       });
 
-  /* gathscat works on the host vectors, so "gradzatz-1"'s accumulation has to
+  /* gathscat works on the host side, so "gradzatz-1"'s accumulation has to
      come back from the device before it runs and go out again afterwards;
      otherwise the exchange sums zeros and "gradzatz-2" divides by a volume
-     that never saw its neighbors' contributions.  Where host and device
-     memory alias, these copies are no-ops. */
+     that never saw its neighbors' contributions.  For the point gradient,
+     an array, the exchange's host_read() and host_write() do that; the point
+     volume is still copied by hand.  Where host and device memory alias,
+     these copies are no-ops. */
   Kokkos::deep_copy(h_point_volume, d_point_volume);
-  Kokkos::deep_copy(h_point_gradient, d_point_gradient);
 
   mesh.points.gathscat(Ume::Comm::Op::SUM, point_volume);
   mesh.points.gathscat(Ume::Comm::Op::SUM, point_gradient);
 
   Kokkos::deep_copy(d_point_volume, h_point_volume);
-  Kokkos::deep_copy(d_point_gradient, h_point_gradient);
+  /* Ask again: the exchange wrote the host side. */
+  d_point_gradient = Ume::device_write(point_gradient);
 
   /*
     Divide by point control volume to get gradient.  If a point is on the outer
@@ -120,11 +119,9 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
         }
       });
 
-  Kokkos::deep_copy(h_point_gradient, d_point_gradient);
-
   mesh.points.scatter(point_gradient);
-
-  Kokkos::deep_copy(d_point_gradient, h_point_gradient);
+  /* The scatter wrote the host side; the zone gradient reads this. */
+  auto const d_scattered_point_gradient = Ume::device_read(point_gradient);
 
   /* Accumulate the zone volume.  Note that we need to allocate a zone field for
      volume, as we are accumulating from corners */
@@ -139,6 +136,7 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
       });
 
   // Accumulate the zone-centered gradient
+  auto const d_zone_gradient = Ume::device_write(zone_gradient);
   Kokkos::parallel_for(
       "gradzatz-4", Kokkos::RangePolicy<DevExecSpace>(0, num_local_corners),
       KOKKOS_LAMBDA(const int corner_idx) {
@@ -149,18 +147,16 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
           double const c_z_vol_ratio =
               corner_volume(corner_idx) / d_zone_volume(zone_idx);
           ume_atomic_add(&d_zone_gradient(zone_idx),
-              d_point_gradient(point_idx) * c_z_vol_ratio);
+              d_scattered_point_gradient(point_idx) * c_z_vol_ratio);
         }
       });
-
-  Kokkos::deep_copy(h_zone_gradient, d_zone_gradient);
 
   mesh.zones.scatter(zone_gradient);
 }
 
 /* NOTE: this only executes on Host */
 void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
-    VEC3V_T &point_gradient) {
+    VEC3A_T &point_gradient) {
   auto const &csurf = mesh.ds->caccess_vec3a("corner_csurf");
   auto const &corner_volume = mesh.ds->caccess_dbla("corner_vol");
   auto const &point_normal = mesh.ds->caccess_vec3a("point_norm");
@@ -172,7 +168,11 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   int const num_local_points = mesh.points.local_size();
 
   DBLV_T point_volume(num_points, 0.0);
-  point_gradient.assign(num_points, VEC3_T(0.0));
+  /* The output is an array: sized, then zeroed on the host side, where this
+     routine accumulates into it. */
+  Ume::array_realloc(point_gradient, num_points);
+  auto h_point_gradient = Ume::host_overwrite(point_gradient);
+  Kokkos::deep_copy(h_point_gradient, VEC3_T(0.0));
 
   /* This routine runs on the host, so read the host sides of the map, the
      corner volume, the corner surface vectors and the point normals. */
@@ -182,8 +182,6 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   auto const h_point_normal = Ume::host_read(point_normal);
   Kokkos::View<double *, HostSpace> h_point_volume(
       point_volume.data(), point_volume.size());
-  Kokkos::View<Vec3 *, HostSpace> h_point_gradient(
-      point_gradient.data(), point_gradient.size());
   auto const h_zone_field = Ume::host_read(zone_field);
   Kokkos::View<const short *, HostSpace> h_point_type(
       point_type.data(), point_type.size());
@@ -202,6 +200,8 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   // check for gathscat in gradient.cc
   mesh.points.gathscat(Ume::Comm::Op::SUM, point_volume);
   mesh.points.gathscat(Ume::Comm::Op::SUM, point_gradient);
+  /* Ask again: the exchange wrote the host side. */
+  h_point_gradient = Ume::host_write(point_gradient);
 
   Kokkos::parallel_for("gradzatp-ivt-2",
       Kokkos::RangePolicy<HostExecSpace>(0, num_local_points),
@@ -225,7 +225,7 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
 
 /* NOTE: this only executes on Host */
 void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
-    VEC3V_T &zone_gradient, VEC3V_T &point_gradient) {
+    VEC3A_T &zone_gradient, VEC3A_T &point_gradient) {
   auto const &z_to_c_map = mesh.ds->caccess_intrr("m:z>c");
   auto const &c_to_p_map = mesh.ds->caccess_inta("m:c>p");
   int const num_local_zones = mesh.zones.local_size();
@@ -234,7 +234,11 @@ void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
 
   // Get the field gradient at each mesh point.
   gradzatp_invert(mesh, zone_field, point_gradient);
-  zone_gradient.assign(mesh.zones.size(), VEC3_T(0.0));
+  /* The output is an array: sized, then zeroed on the host side, where this
+     routine accumulates into it. */
+  Ume::array_realloc(zone_gradient, mesh.zones.size());
+  auto const h_zone_gradient = Ume::host_overwrite(zone_gradient);
+  Kokkos::deep_copy(h_zone_gradient, VEC3_T(0.0));
 
   Kokkos::View<const short *, HostSpace> h_zone_type(
       zone_type.data(), zone_type.size());
@@ -242,10 +246,7 @@ void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
      corner volume. */
   auto const h_corner_volume = Ume::host_read(corner_volume);
   auto const h_c_to_p_map = Ume::host_read(c_to_p_map);
-  Kokkos::View<Vec3 *, HostSpace> h_zone_gradient(
-      zone_gradient.data(), zone_gradient.size());
-  Kokkos::View<Vec3 *, HostSpace> h_point_gradient(
-      point_gradient.data(), point_gradient.size());
+  auto const h_point_gradient = Ume::host_read(point_gradient);
 
   Kokkos::parallel_for("gradzatz-ivt",
       Kokkos::RangePolicy<HostExecSpace>(0, num_local_zones),
