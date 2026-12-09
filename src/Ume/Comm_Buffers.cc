@@ -111,7 +111,7 @@ void pack_device(F const &field,
 
 template <class F, class B, class R>
 void unpack_device(F &field, std::vector<R> const &remotes,
-    std::vector<size_t> const &b2e,
+    [[maybe_unused]] std::vector<size_t> const &b2e, // read by the Debug check
     Kokkos::View<size_t const *, DevExecMemSpace> const &d_map,
     std::vector<B> const &buf, Op const op) {
   using E = typename F::non_const_value_type;
