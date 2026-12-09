@@ -319,8 +319,9 @@ set_tests_properties(scale_mesh_intact_mesh PROPERTIES
 # startup cannot create its shared-memory segment under the zero limit
 # (PMIX_ERR_OUT_OF_RESOURCE), so MPI_Init aborts before the write is tried.
 # write_mesh's stream check has no MPI branch, and the non-MPI builds run it.
-# The check runs sh, which sets both and execs scale_mesh, for the reason
-# txt2bin_output_over_size_limit gives.
+# The check runs sh, which sets both and execs scale_mesh: set on the cmake that
+# runs the check instead, the limit would reach scale_mesh but the ignored
+# SIGXFSZ would not, since execute_process resets the child's signals.
 if(UNIX AND NOT USE_MPI)
   add_test(NAME scale_mesh_write_size_limited_mesh
     COMMAND write_zone_mask_mesh
@@ -622,12 +623,16 @@ set_tests_properties(ume_serial_truncated_mesh ume_serial_intact_mesh
 # txt2bin_point_mesh.txt is a one-point mesh in the text format.  A binary
 # file that opens but cannot be written has to fail the conversion: an
 # unchecked write left an empty file, which the verification read then took
-# for a mesh (and a Debug build stopped at an assertion in it).  The zero
-# file-size limit, with SIGXFSZ ignored, is scale_mesh_output_over_size_limit's.
-# The check runs sh, which sets both and execs txt2bin: set on the cmake that
-# runs the check instead, the limit would reach txt2bin but the ignored
-# SIGXFSZ would not, since execute_process resets the child's signals.
-# txt2bin_point_mesh, the same conversion with no limit, is the control.
+# for a mesh (and a Debug build stopped at an assertion in it).
+# txt2bin_output_on_full_disk converts to /dev/full, which opens and then
+# fails every write with ENOSPC, as a full disk does.  It used to set a zero
+# file-size limit instead, as scale_mesh_output_over_size_limit does, but a
+# limit applies to the whole process: on an MI300A (ROCm 6.4.2) a file the
+# HIP runtime writes during Kokkos' start-up fell under it too, and the run
+# died with "LLVM ERROR: IO failure on output stream: File too large" instead
+# of reporting the failed write.  Without the check after the write, the run
+# exits 2 instead, from the verification read of /dev/full's zeros.
+# txt2bin_point_mesh, the same conversion to a regular file, is the control.
 set(_txt2bin_dir ${CMAKE_CURRENT_BINARY_DIR}/txt2bin_meshes)
 file(MAKE_DIRECTORY ${_txt2bin_dir})
 set(_txt2bin_input ${CMAKE_CURRENT_SOURCE_DIR}/txt2bin_point_mesh.txt)
@@ -674,20 +679,15 @@ add_test(NAME txt2bin_long_line
     ${_exit_status_check})
 set_tests_properties(txt2bin_truncated_input txt2bin_long_line
   PROPERTIES TIMEOUT 90)
-if(UNIX)
-  set(_size_limited_args
-    -c "trap '' XFSZ && ulimit -f 0 && exec \"$0\" \"$@\""
-    $<TARGET_FILE:txt2bin> ${_txt2bin_input}
-    ${_txt2bin_dir}/size_limited.ume)
-  list(JOIN _size_limited_args "$<SEMICOLON>" _size_limited_args)
-  add_test(NAME txt2bin_output_over_size_limit
+if(EXISTS /dev/full)
+  add_test(NAME txt2bin_output_on_full_disk
     COMMAND ${CMAKE_COMMAND}
-      -DPROGRAM=sh
-      "-DARGS=${_size_limited_args}"
+      -DPROGRAM=$<TARGET_FILE:txt2bin>
+      "-DARGS=${_txt2bin_input}$<SEMICOLON>/dev/full"
       -DSTATUS=4
-      "-DEXPECT=Unable to write a mesh to file \"[^\"]*/size_limited\\.ume\"\\."
+      "-DEXPECT=Unable to write a mesh to file \"/dev/full\"\\."
       ${_exit_status_check})
-  set_tests_properties(txt2bin_output_over_size_limit PROPERTIES TIMEOUT 90)
+  set_tests_properties(txt2bin_output_on_full_disk PROPERTIES TIMEOUT 90)
 endif()
 
 # UME driver startup tests
