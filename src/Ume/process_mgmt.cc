@@ -23,7 +23,12 @@
 #ifdef HAVE_MPI
 #include <mpi.h>
 #endif
-#ifndef __CUDACC__
+/* libunwind is host-only, so it stays out of the device passes as well as
+   the CUDA builds: HIP compiles this file for the GPU too. On an MI300A, with
+   Kokkos' OpenMP backend adding -fopenmp, that pass stopped on an undeclared
+   unw_strerror -- most likely because it found LLVM's own libunwind.h, which
+   lacks unw_strerror before LLVM 22, instead of the system one. */
+#if !defined(__CUDACC__) && !defined(__HIP_DEVICE_COMPILE__)
 #ifndef NO_LIBUNWIND
 #define UNW_LOCAL_ONLY
 #include <libunwind.h>
@@ -36,7 +41,7 @@ static bool ume_is_finalized = false;
 namespace {
 
 void show_backtrace() {
-#ifndef __CUDACC__
+#if !defined(__CUDACC__) && !defined(__HIP_DEVICE_COMPILE__)
 #ifdef NO_LIBUNWIND
   std::printf("No libunwind backtrace available on this platform.\n");
 #else
