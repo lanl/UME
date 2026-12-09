@@ -161,6 +161,36 @@ synchronization times rather than observed. A GPU with
 behave quite differently; on the SLES 15-SP7 GH200 stack it does (see that
 entry).
 
+```
+OS: Red Hat Enterprise Linux 8.10 (Ootpa), TOSS 4
+Kernel: 4.18.0-553.186.1.1toss.t4
+ldd (GNU libc) 2.28
+CPU: AMD Instinct MI300A Accelerator (Zen 4, 24 cores per APU)
+GPU: AMD Instinct MI300A (gfx942:sramecc+:xnack+, x4), SPX mode
+Host/MPI compiler: AMD clang version 19.0.0 (ROCm 6.4.2)
+Device compiler: AMD clang version 19.0.0 (ROCm 6.4.2)
+HIP Runtime: 6.4.43484
+AMD GPU Driver: 6.19.14
+Kokkos: 4.7.1, 5.0.0, 5.0.2, 5.1.1 (Kokkos_ARCH_AMD_GFX942_APU)
+MPI: Cray MPICH 8.1.33 (MPI 3.1)
+```
+
+NOTE: The tests ran with `HSA_XNACK=1`, against a HIP-only Kokkos (Serial
+as the host backend) built with `-DKokkos_ARCH_AMD_GFX942_APU=ON`, which
+makes Kokkos treat `HIPSpace` as host-accessible: on an APU the CPU and the
+GPU share one memory. `UME_DISCRETE_DEVICE_MEMORY` has no effect on HIP.
+
+NOTE: With `ume_mpi -i 10` on the single-rank AggAdv mesh (medians of five
+interleaved runs, `MEMORY_POOL_SIZE_MB=1024`, Kokkos 5.1.1 with the OpenMP
+host backend), `gradzatz` takes 5.08 ms per iteration with Kokkos built
+for the APU against 5.66 ms with `-DKokkos_ARCH_AMD_GFX942` (for a discrete
+GPU), and 3.73 against 4.53 ms on the four-rank mesh with a GPU per rank;
+the output agrees with the host-only build to 2.1e-14 relative either way.
+The APU build costs elsewhere, though: with four ranks sharing one GPU, the
+host-side `gradzatz_invert` takes 17.4 ms against 6.0 ms, and a single-rank
+run takes about 35,000 major page faults and 11 more CPU-seconds of system
+time, outside the timed sections.
+
 ## aarch64
 
 ```
