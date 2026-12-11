@@ -95,11 +95,16 @@ add_library(Ume
   process_mgmt.cc
   )
 
-# Note: UME_SERIAL is defined in the top-level CMakeLists.txt, so that every
-# target in the project sees the same execution-space typedefs.  A project
-# that links an installed Ume has to see them too.
+# Note: UME_SERIAL and UME_DISCRETE_DEVICE_MEMORY are defined in the top-level
+# CMakeLists.txt, so that every target in the project sees the same typedefs
+# in mem_exec_spaces.hh.  A project that links an installed Ume has to see
+# them too.
 if (UME_SERIAL)
   target_compile_definitions(Ume INTERFACE $<INSTALL_INTERFACE:UME_SERIAL>)
+endif()
+if (UME_DISCRETE_DEVICE_MEMORY)
+  target_compile_definitions(Ume INTERFACE
+    $<INSTALL_INTERFACE:UME_DISCRETE_DEVICE_MEMORY>)
 endif()
 
 # Build option to compile and link with LLVM ASAN/UBSAN for
