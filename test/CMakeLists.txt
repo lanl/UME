@@ -21,6 +21,11 @@ endif()
 
 # UME standard tests
 
+# custom_main.cc, not Catch2WithMain: the Datastore holds Kokkos views now, so
+# the comm tests allocate one and Kokkos has to be up. Without it, constructing
+# a view aborts with "is being constructed before initialize() has been
+# called". Ume::initialize does not touch MPI -- Comm::MPI still does its own
+# MPI_Init -- so the MPI cases below are unaffected.
 add_executable(ume_tests
   test_comm_buffers.cc
   test_datastore.cc
@@ -29,10 +34,11 @@ add_executable(ume_tests
   test_io.cc
   test_utils.cc
   test_vecn.cc
+  custom_main.cc
 )
 
 target_link_libraries(ume_tests PRIVATE
-  Ume Catch2::Catch2WithMain)
+  Ume Catch2::Catch2)
 
 # HAVE_MPI, among others: test_comm_buffers.cc exchanges through Comm::MPI when
 # the library was built with it.
@@ -392,6 +398,10 @@ function(add_scale_mesh_stitch_test name expected)
     COMMAND ${CMAKE_COMMAND}
       -DPROGRAM=$<TARGET_FILE:point_mesh>
       "-DARGS=print$<SEMICOLON>${_output}"
+      # These helpers initialize Kokkos, which warns about an unset
+      # OMP_PROC_BIND on stdout; the expected output is anchored, so keep it
+      # quiet.
+      -DENV=OMP_PROC_BIND=false
       -DSTATUS=0
       "-DEXPECT=^${expected}$"
       ${_exit_status_check})
@@ -497,6 +507,9 @@ add_test(NAME scale_mesh_stitched_entities
   COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:entity_mesh>
     "-DARGS=print$<SEMICOLON>${_entity_output}"
+    # entity_mesh initializes Kokkos, which warns about an unset OMP_PROC_BIND
+    # on stdout; the expected output is anchored, so keep it quiet.
+    -DENV=OMP_PROC_BIND=false
     -DSTATUS=0
     "-DEXPECT=^${_entity_expected}[\r\n]*$"
     ${_exit_status_check})

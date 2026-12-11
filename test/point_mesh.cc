@@ -32,6 +32,7 @@
 */
 
 #include "Ume/SOA_Idx_Mesh.hh"
+#include "Ume/process_mgmt.hh"
 #include <array>
 #include <charconv>
 #include <cstdlib>
@@ -184,15 +185,28 @@ int move_point(char const *const in_name, char const *const out_name,
 
 int main(int argc, char *argv[]) {
   std::span<char *const> const args(argv, static_cast<std::size_t>(argc));
-  if (args.size() >= 3 && std::string_view{args[1]} == "write")
-    return write_mesh(args[2], args.subspan(3));
-  if (args.size() == 3 && std::string_view{args[1]} == "print")
-    return print_mesh(args[2]);
-  if (args.size() == 6 && std::string_view{args[1]} == "move")
-    return move_point(args[2], args[3], args[4], args[5]);
-  std::cerr << "Usage: point_mesh write <output.ume> [<x>[,<y>,<z>]...]\n"
-               "       point_mesh print <input.ume>\n"
-               "       point_mesh move <input.ume> <output.ume> <point> "
-               "<x>[,<y>,<z>]\n";
-  return EXIT_FAILURE;
+  std::string_view const command{args.size() >= 3 ? args[1] : ""};
+  bool const known = command == "write" ||
+      (command == "print" && args.size() == 3) ||
+      (command == "move" && args.size() == 6);
+  if (!known) {
+    std::cerr << "Usage: point_mesh write <output.ume> [<x>[,<y>,<z>]...]\n"
+                 "       point_mesh print <input.ume>\n"
+                 "       point_mesh move <input.ume> <output.ume> <point> "
+                 "<x>[,<y>,<z>]\n";
+    return EXIT_FAILURE;
+  }
+
+  /* A Mesh owns Kokkos views, so Kokkos has to be up before one is created
+     and still up when it is destroyed. */
+  Ume::initialize(argc, argv);
+  int status{};
+  if (command == "write")
+    status = write_mesh(args[2], args.subspan(3));
+  else if (command == "print")
+    status = print_mesh(args[2]);
+  else
+    status = move_point(args[2], args[3], args[4], args[5]);
+  Ume::finalize();
+  return status;
 }

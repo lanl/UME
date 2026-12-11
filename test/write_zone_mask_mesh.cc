@@ -41,6 +41,7 @@
 */
 
 #include "Ume/SOA_Idx_Mesh.hh"
+#include "Ume/process_mgmt.hh"
 #include <charconv>
 #include <concepts>
 #include <cstdint>
@@ -77,6 +78,12 @@ std::optional<Count> parse_count(std::string_view const text) {
   return value;
 }
 
+} // namespace
+
+namespace {
+int write_mask_mesh(char const *fname, std::vector<short> const &masks,
+    int interior_points, std::uintmax_t drop_last, int mype, int numpe,
+    std::optional<int> pcoord_length);
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -166,6 +173,20 @@ int main(int argc, char *argv[]) {
     masks.push_back(*mask);
   }
 
+  /* A Mesh owns Kokkos views, so Kokkos has to be up before one is created
+     and still up when it is destroyed. */
+  Ume::initialize(argc, argv);
+  int const status = write_mask_mesh(
+      args[1], masks, interior_points, drop_last, mype, numpe, pcoord_length);
+  Ume::finalize();
+  return status;
+}
+
+namespace {
+
+int write_mask_mesh(char const *const fname, std::vector<short> const &masks,
+    int const interior_points, std::uintmax_t const drop_last, int const mype,
+    int const numpe, std::optional<int> const pcoord_length) {
   Ume::SOA_Idx::Mesh mesh;
   mesh.ivtag = UME_VERSION_2;
   mesh.mype = mype;
@@ -185,27 +206,29 @@ int main(int argc, char *argv[]) {
   mesh.zones.resize(nzones, nzones, 0);
   mesh.zones.mask = masks;
 
-  std::ofstream os(args[1], std::ios::binary);
+  std::ofstream os(fname, std::ios::binary);
   if (!os) {
-    std::cerr << "write_zone_mask_mesh: cannot open \"" << args[1]
+    std::cerr << "write_zone_mask_mesh: cannot open \"" << fname
               << "\" for writing\n";
     return EXIT_FAILURE;
   }
   mesh.write(os);
   os.close();
   if (!os) {
-    std::cerr << "write_zone_mask_mesh: failed writing \"" << args[1] << "\"\n";
+    std::cerr << "write_zone_mask_mesh: failed writing \"" << fname << "\"\n";
     return EXIT_FAILURE;
   }
   if (drop_last > 0) {
-    std::filesystem::path const path{args[1]};
+    std::filesystem::path const path{fname};
     std::uintmax_t const size = std::filesystem::file_size(path);
     if (drop_last > size) {
       std::cerr << "write_zone_mask_mesh: cannot drop " << drop_last
-                << " bytes from the " << size << " of \"" << args[1] << "\"\n";
+                << " bytes from the " << size << " of \"" << fname << "\"\n";
       return EXIT_FAILURE;
     }
     std::filesystem::resize_file(path, size - drop_last);
   }
   return EXIT_SUCCESS;
 }
+
+} // namespace

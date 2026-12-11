@@ -34,6 +34,7 @@
 */
 
 #include "Ume/SOA_Idx_Mesh.hh"
+#include "Ume/process_mgmt.hh"
 #include <array>
 #include <charconv>
 #include <cstdlib>
@@ -214,11 +215,32 @@ int usage() {
 
 } // namespace
 
+namespace {
+int run(std::span<char *const> args);
+} // namespace
+
 int main(int argc, char *argv[]) {
   std::span<char *const> const args(argv, static_cast<std::size_t>(argc));
+  if (args.size() < 3 ||
+      (std::string_view{args[1]} != "print" &&
+          std::string_view{args[1]} != "write"))
+    return usage();
+
+  /* A Mesh owns Kokkos views, so Kokkos has to be up before one is created
+     and still up when it is destroyed; run() keeps every Mesh inside that
+     window. */
+  Ume::initialize(argc, argv);
+  int const status = run(args);
+  Ume::finalize();
+  return status;
+}
+
+namespace {
+
+int run(std::span<char *const> const args) {
   if (args.size() == 3 && std::string_view{args[1]} == "print")
     return print_mesh(args[2]);
-  if (args.size() < 3 || std::string_view{args[1]} != "write")
+  if (std::string_view{args[1]} != "write")
     return usage();
 
   int numpe{1};
@@ -240,3 +262,5 @@ int main(int argc, char *argv[]) {
   }
   return write_mesh(args[2], numpe, ghost_zone);
 }
+
+} // namespace

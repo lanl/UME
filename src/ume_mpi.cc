@@ -416,32 +416,21 @@ void report_stencil_diffs(Mesh const &mesh, int const &centered_zone_index,
 
 } // namespace
 
-int main(int argc, char *argv[]) {
-  /* Initialize MPI and instantiate the MPI Transport. */
-  Ume::Comm::MPI comm(&argc, &argv);
-
-  /* Initialize Kokkos and the memory pool. This should happen right
-   * after the call to MPI_Init for best performance, and before parse_args:
-   * it strips the --kokkos-* arguments, which parse_args would reject. */
-  Ume::initialize(argc, argv);
-
-  /* Leave main only through teardown() or comm.abort(): mpiexec reports a
-     rank that skips MPI_Finalize() as having died, even on --help.  The early
-     returns below are safe only because they fail alike on every rank. */
-  auto teardown = [&comm](int status) {
-    Ume::finalize();
-    comm.stop();
-    return status;
-  };
-
+/*! The body of ume_mpi.
+    This is kept separate from main() so that the Mesh is destroyed before
+    Ume::finalize() runs: a Mesh owns Kokkos views, which must be released
+    while Kokkos is still initialized. */
+static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
+  /* The early returns below are safe only because they fail alike on every
+     rank. */
   Options opt;
   switch (parse_args(argc, argv, comm.pe(), comm.numpe(), opt)) {
   case Parse::RUN:
     break;
   case Parse::HELP:
-    return teardown(EXIT_SUCCESS);
+    return EXIT_SUCCESS;
   case Parse::ERROR:
-    return teardown(EXIT_FAILURE);
+    return EXIT_FAILURE;
   }
   size_t const ic = opt.iterations;
   bool const referencing = !opt.dump_grad.empty() || !opt.compare.empty();
@@ -459,7 +448,7 @@ int main(int argc, char *argv[]) {
       usage_error(comm.pe(), "--field ", field_name(*opt.field),
           " contradicts \"", opt.compare, "\", which is a ",
           field_name(ref.field), " reference");
-      return teardown(EXIT_FAILURE);
+      return EXIT_FAILURE;
     }
     field = ref.field;
   }
@@ -691,7 +680,27 @@ int main(int argc, char *argv[]) {
                 << std::endl;
   }
 
-  return teardown(status);
+  return status;
+}
+
+int main(int argc, char *argv[]) {
+  /* Initialize MPI and instantiate the MPI Transport. */
+  Ume::Comm::MPI comm(&argc, &argv);
+
+  /* Initialize Kokkos and the memory pool. This should happen right
+   * after the call to MPI_Init for best performance, and before parse_args:
+   * it strips the --kokkos-* arguments, which parse_args would reject. */
+  Ume::initialize(argc, argv);
+
+  /* Leave main only through teardown() or comm.abort(): mpiexec reports a
+     rank that skips MPI_Finalize() as having died, even on --help. */
+  auto teardown = [&comm](int status) {
+    Ume::finalize();
+    comm.stop();
+    return status;
+  };
+
+  return teardown(run(argc, argv, comm));
 }
 
 namespace {

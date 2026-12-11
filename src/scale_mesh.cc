@@ -23,6 +23,8 @@
 #include "Ume/Comm_MPI.hh"
 #include "Ume/DS_Types.hh"
 #include "Ume/SOA_Idx_Mesh.hh"
+#include "Ume/mem_exec_spaces.hh"
+#include "Ume/process_mgmt.hh"
 #include "Ume/utils.hh"
 #include <algorithm>
 #include <cassert>
@@ -78,42 +80,51 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
-  Ume::SOA_Idx::Mesh mesh;
 
   int mype = 0;
 #ifdef HAVE_MPI
   Ume::Comm::MPI comm(&argc, &argv);
-  mesh.comm = &comm;
 
   mype = comm.pe();
 #endif
-  if (mype == 0)
-    std::cout << "Initializing mesh..." << std::endl;
+
+  /* A Mesh allocates Kokkos views, so Kokkos has to be up before one is
+     created and still up when it is destroyed. */
+  Ume::initialize(argc, argv);
 
   /* From here on every exit goes through the one comm.stop() below: a failure
      that returned from main left MPI unfinalized, which a launcher reports as
      an improper exit. */
   int status = 0;
-  if (!read_mesh(argv[1], mype, mesh) || !is_serial(mesh)) {
-    std::cerr << "Aborting." << std::endl;
-    status = 1;
-  } else {
-    if (mype == 0)
-      std::cout << "Scaling mesh by a factor of " << scale << "..."
-                << std::endl;
-
-    scale_mesh(scale, mesh);
-
-    if (mype == 0)
-      std::cout << "Writing scaled mesh..." << std::endl;
-
-    if (!write_mesh(argv[1], mype, scale, mesh)) {
+  /* Scoped so that `mesh` is destroyed before Ume::finalize() below. */
+  {
+    Ume::SOA_Idx::Mesh mesh;
+#ifdef HAVE_MPI
+    mesh.comm = &comm;
+#endif
+    if (!read_mesh(argv[1], mype, mesh) || !is_serial(mesh)) {
       std::cerr << "Aborting." << std::endl;
       status = 1;
-    } else if (mype == 0) {
-      std::cout << "Done." << std::endl;
+    } else {
+      if (mype == 0)
+        std::cout << "Scaling mesh by a factor of " << scale << "..."
+                  << std::endl;
+
+      scale_mesh(scale, mesh);
+
+      if (mype == 0)
+        std::cout << "Writing scaled mesh..." << std::endl;
+
+      if (!write_mesh(argv[1], mype, scale, mesh)) {
+        std::cerr << "Aborting." << std::endl;
+        status = 1;
+      } else if (mype == 0) {
+        std::cout << "Done." << std::endl;
+      }
     }
   }
+
+  Ume::finalize();
 #ifdef HAVE_MPI
   comm.stop();
 #endif
