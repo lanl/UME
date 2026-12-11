@@ -145,6 +145,14 @@ Where there is expected to be a set of files named as if generated
 with `sprintf(filename, '%s.%05d.ume', prefix, rank)` for 0 <= rank <
 n. 
 
+With `UME_CHECKSUMS=1` in the environment, every rank of `ume_mpi`
+also prints a checksum line for each output (the gradients and the face
+areas) once the timed sections are over: a weighted sum and a hash of
+the bit patterns. Comparing them between two builds checks a change
+against the code before it. Only a deterministic run (the same build and
+rank count, `OMP_NUM_THREADS=1`, no GPU) can be compared bit for bit;
+otherwise compare the sums within a tolerance. See `src/ume_mpi.cc`.
+
 `ume_mpi --field spike|quadratic` chooses the zone field the gradients
 are taken of. The default, `spike`, is zero but in one zone of each
 rank; `quadratic`, a second-degree polynomial of the zone's center, is
