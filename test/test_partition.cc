@@ -1553,7 +1553,7 @@ TEST_CASE("decompose: ghosts name only entities the rank already holds",
     Mesh mesh;
     Part::Decomposition const d = decompose(mesh, c);
     auto const &s2zm = mesh.ds->caccess_intv("m:s>z");
-    auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+    auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
     auto const &s2e = mesh.ds->caccess_intv("m:s>e");
     auto const &s2p1 = mesh.ds->caccess_intv("m:s>p1");
     auto const &s2p2 = mesh.ds->caccess_intv("m:s>p2");
@@ -1561,7 +1561,7 @@ TEST_CASE("decompose: ghosts name only entities the rank already holds",
     auto const &s2c2 = mesh.ds->caccess_intv("m:s>c2");
     auto const &s2s3 = mesh.ds->caccess_intv("m:s>s3");
     auto const &s2s4 = mesh.ds->caccess_intv("m:s>s4");
-    auto const &s2s2 = mesh.ds->caccess_intv("m:s>s2");
+    auto const s2s2 = Ume::host_index_map(*mesh.ds, "m:s>s2");
     auto const c2z = Ume::host_index_map(*mesh.ds, "m:c>z");
     auto const c2p = Ume::host_index_map(*mesh.ds, "m:c>p");
 
@@ -1616,7 +1616,7 @@ namespace {
 /*! The audit invariant a cut face is most likely to break.  It is decided by
     which sides get imported, so it can be checked from the layouts alone. */
 long lonely_facets(Mesh const &mesh, Part::Decomposition const &d) {
-  auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+  auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
   auto const &s2e = mesh.ds->caccess_intv("m:s>e");
   long lonely = 0;
   for (int r = 0; r < d.nparts; ++r) {
@@ -1704,7 +1704,7 @@ TEST_CASE(
   Part::Decompose_Options dopt;
   dopt.ghosts = Part::Ghost_Depth::NONE;
   Part::Decomposition const d = decompose(mesh, c, dopt);
-  auto const &src_s2s2 = mesh.ds->caccess_intv("m:s>s2");
+  auto const src_s2s2 = Ume::host_index_map(*mesh.ds, "m:s>s2");
   Ume::DS_Types::DBLV_T serial_area(
       static_cast<std::size_t>(mesh.faces.size()));
   Ume::calc_face_area(mesh, serial_area);
@@ -1716,7 +1716,7 @@ TEST_CASE(
     Ume::attach_serial_transport(part);
     Part::extract(mesh, d, r, part);
 
-    auto const &s2s2 = part.ds->caccess_intv("m:s>s2");
+    auto const s2s2 = Ume::host_index_map(*part.ds, "m:s>s2");
     int const sll = part.sides.size();
     for (int s = 0; s < sll; ++s) {
       int const gp =
@@ -1747,7 +1747,7 @@ TEST_CASE("decompose: boundary zones follow their real zone", "[partition]") {
   Mesh mesh;
   Part::Decomposition const d = decompose(mesh, c);
   auto const &s2z = mesh.ds->caccess_intv("m:s>z");
-  auto const &s2s2 = mesh.ds->caccess_intv("m:s>s2");
+  auto const s2s2 = Ume::host_index_map(*mesh.ds, "m:s>s2");
   auto const &smask = mesh.sides.mask;
   auto const &zmask = mesh.zones.mask;
 

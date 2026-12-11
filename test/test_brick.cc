@@ -93,7 +93,7 @@ void add_iotas(Mesh &mesh) {
       static_cast<int>(SOA_Idx::Entity::INTERNAL));
 
   auto const &s2z = mesh.ds->caccess_intv("m:s>z");
-  auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+  auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
   auto const &s2e = mesh.ds->caccess_intv("m:s>e");
   auto const &s2p1 = mesh.ds->caccess_intv("m:s>p1");
   auto const &s2p2 = mesh.ds->caccess_intv("m:s>p2");
@@ -698,8 +698,8 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   std::ostringstream report;
 
   SECTION("broken m:s>s2 involution") {
-    auto &s2s2 = mesh.ds->access_intv("m:s>s2");
-    s2s2[0] = static_cast<int>(s2s2.size()) - 1;
+    auto const s2s2 = Ume::host_write(mesh.ds->access_inta("m:s>s2"));
+    s2s2(0) = static_cast<int>(s2s2.extent(0)) - 1;
     auto const res = SOA_Idx::audit(mesh, report, opts);
     INFO(report.str());
     CHECK_FALSE(res.ok());
@@ -710,8 +710,8 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   SECTION("a facet that does not have two sides") {
     /* Moving a side to another face leaves its old (face, edge) with one
        side and its new one with three. */
-    auto &s2f = mesh.ds->access_intv("m:s>f");
-    s2f[0] = s2f[0] == 1 ? 2 : 1;
+    auto const s2f = Ume::host_write(mesh.ds->access_inta("m:s>f"));
+    s2f(0) = s2f(0) == 1 ? 2 : 1;
     auto const res = SOA_Idx::audit(mesh, report, opts);
     INFO(report.str());
     CHECK_FALSE(res.ok());
@@ -767,7 +767,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   }
 
   SECTION("a face that does not name the zone of its sides") {
-    auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+    auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
     auto &f2z1 = mesh.ds->access_intv("m:f>z1");
     auto const &f2z2 = mesh.ds->caccess_intv("m:f>z2");
     int const f = s2f[0];
@@ -879,7 +879,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   }
 
   SECTION("a face with no live side starves fcoord") {
-    auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+    auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
     int const victim = s2f[0];
     for (int s = 0; s < mesh.sides.local_size(); ++s)
       if (s2f[s] == victim)
