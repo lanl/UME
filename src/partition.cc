@@ -285,190 +285,196 @@ int main(int argc, char *argv[]) {
      ghosts) by throwing; catch it so that it gets a message and an exit code,
      and Ume::finalize() is reached. */
   try {
-    Mesh mesh;
-    Ume::attach_serial_transport(mesh);
-    {
-      std::ifstream is(infile);
-      if (!is) {
-        std::cerr << "ume_partition: cannot open \"" << infile << "\"\n";
-        Ume::finalize();
-        return 3;
-      }
-      mesh.read(is);
-      if (!is) {
-        std::cerr << "ume_partition: cannot read a mesh from \"" << infile
-                  << "\"\n";
-        Ume::finalize();
-        return 3;
-      }
-    }
-    std::cout << "Read \"" << infile << "\"\n";
-    mesh.print_stats(std::cout);
-
-    Part::Zone_Map z2r;
-    if (!zone_map_in.empty()) {
-      if (!read_zone_map(zone_map_in, z2r)) {
-        Ume::finalize();
-        return 3;
-      }
-      std::cout << "Zone map from \"" << zone_map_in << "\"\n";
-    } else {
-      auto const partitioner = Part::make(method);
-      if (!partitioner) {
-        /* In the table and marked available, but no factory builds it. */
-        std::cerr << "ume_partition: method \"" << method
-                  << "\" is in the method table, but this build has no "
-                     "implementation for it\n";
-        Ume::finalize();
-        return 2;
-      }
-      partitioner->assign(mesh, opt, z2r);
-      std::cout << "Method " << partitioner->name() << ": "
-                << partitioner->describe() << '\n';
-    }
-    /* Ahead of everything downstream, so that the map which gets dumped,
-       decomposed, measured and written is the renamed one. */
-    if (have_topology) {
-      Part::Rank_Order const placed =
-          Part::place_ranks(mesh, z2r, opt.nparts, dopt, machine);
-      Part::apply_rank_order(placed.order, z2r);
-
-      std::cout << "Topology " << topology << ": " << placed.before
-                << " element-hops per exchange sweep becomes " << placed.after;
-      if (placed.after == placed.before)
-        std::cout << " -- the numbering the method chose is kept";
-      std::cout << '\n';
-    }
-
-    if (!zone_map_out.empty() && !write_zone_map(zone_map_out, z2r)) {
-      Ume::finalize();
-      return 3;
-    }
-
-    Part::Decomposition const d =
-        Part::build_decomposition(mesh, std::move(z2r), opt.nparts, dopt);
-
-    int empty = 0;
-    for (int pe = 0; pe < d.nparts; ++pe)
-      if (d.zones.local_size(pe) == 0)
-        empty += 1;
-    if (empty > 0)
-      std::cerr << "ume_partition: warning: " << empty << " of " << d.nparts
-                << " parts have no zones; the mesh has fewer zones than that\n";
-
-    if (do_metrics || !metrics_csv.empty() || !comm_matrix_file.empty()) {
-      Part::Metrics const met = Part::measure(mesh, d);
-      if (do_metrics)
-        Part::report(met, std::cout);
-
-      if (!metrics_csv.empty()) {
-        std::error_code ec;
-        auto const size = std::filesystem::file_size(metrics_csv, ec);
-        bool const fresh = static_cast<bool>(ec) || size == 0;
-        std::ofstream os(metrics_csv, std::ios::app);
-        if (!os) {
-          std::cerr << "ume_partition: cannot open \"" << metrics_csv
-                    << "\" for writing\n";
-          Ume::finalize();
-          return 3;
-        }
-        if (fresh)
-          Part::report_csv_header(os);
-        Part::report_csv(met, zone_map_in.empty() ? method : "zone-map", os);
-      }
-
-      if (!comm_matrix_file.empty()) {
-        std::ofstream os(comm_matrix_file);
-        if (!os) {
-          std::cerr << "ume_partition: cannot open \"" << comm_matrix_file
-                    << "\" for writing\n";
-          Ume::finalize();
-          return 3;
-        }
-        Part::write_comm_matrix(met, os);
-      }
-    }
-
-    /* Only --check keeps the partitions.  A Mesh cannot be moved, so they are
-       held by pointer. */
-    std::vector<std::unique_ptr<Mesh>> kept;
-    for (int pe = 0; pe < d.nparts; ++pe) {
-      auto held = std::make_unique<Mesh>();
-      Mesh &part = *held;
-      Ume::attach_serial_transport(part);
-      Part::extract(mesh, d, pe, part);
-
-      std::cout << "  rank " << pe << ": " << part.zones.local_size() << '+'
-                << part.zones.ghost_local_size() << " zones, "
-                << part.points.local_size() << " points, "
-                << part.sides.local_size() << '+'
-                << part.sides.ghost_local_size() << " sides\n";
-
-      if (do_audit) {
-        Audit_Result const res = audit(part, std::cout, Audit_Options{});
-        if (!res.ok()) {
-          std::cerr << "ume_partition: rank " << pe << " failed the audit\n";
-          status = 1;
-        }
-      }
-      if (do_check)
-        kept.push_back(std::move(held));
-
-      if (do_write && status == 0) {
-        std::string const path = Part::rank_file(outbase, pe, "ume");
-        std::ofstream os(path);
-        if (!os) {
-          std::cerr << "ume_partition: cannot open \"" << path
-                    << "\" for writing\n";
+    /* A lambda, so that an early return destroys `mesh` before
+       Ume::finalize() below. */
+    [&] {
+      Mesh mesh;
+      Ume::attach_serial_transport(mesh);
+      {
+        std::ifstream is(infile);
+        if (!is) {
+          std::cerr << "ume_partition: cannot open \"" << infile << "\"\n";
           status = 3;
-          break;
+          return;
         }
-        part.write(os);
-        os.close();
+        mesh.read(is);
+        if (!is) {
+          std::cerr << "ume_partition: cannot read a mesh from \"" << infile
+                    << "\"\n";
+          status = 3;
+          return;
+        }
+      }
+      std::cout << "Read \"" << infile << "\"\n";
+      mesh.print_stats(std::cout);
 
-        Mesh check;
-        std::ifstream is(path);
-        check.read(is);
-        if (!(part == check)) {
-          std::cerr << "ume_partition: write/read round trip failed for rank "
-                    << pe << '\n';
-          status = 4;
-          break;
+      Part::Zone_Map z2r;
+      if (!zone_map_in.empty()) {
+        if (!read_zone_map(zone_map_in, z2r)) {
+          status = 3;
+          return;
+        }
+        std::cout << "Zone map from \"" << zone_map_in << "\"\n";
+      } else {
+        auto const partitioner = Part::make(method);
+        if (!partitioner) {
+          /* In the table and marked available, but no factory builds it. */
+          std::cerr << "ume_partition: method \"" << method
+                    << "\" is in the method table, but this build has no "
+                       "implementation for it\n";
+          status = 2;
+          return;
+        }
+        partitioner->assign(mesh, opt, z2r);
+        std::cout << "Method " << partitioner->name() << ": "
+                  << partitioner->describe() << '\n';
+      }
+      /* Ahead of everything downstream, so that the map which gets dumped,
+         decomposed, measured and written is the renamed one. */
+      if (have_topology) {
+        Part::Rank_Order const placed =
+            Part::place_ranks(mesh, z2r, opt.nparts, dopt, machine);
+        Part::apply_rank_order(placed.order, z2r);
+
+        std::cout << "Topology " << topology << ": " << placed.before
+                  << " element-hops per exchange sweep becomes "
+                  << placed.after;
+        if (placed.after == placed.before)
+          std::cout << " -- the numbering the method chose is kept";
+        std::cout << '\n';
+      }
+
+      if (!zone_map_out.empty() && !write_zone_map(zone_map_out, z2r)) {
+        status = 3;
+        return;
+      }
+
+      Part::Decomposition const d =
+          Part::build_decomposition(mesh, std::move(z2r), opt.nparts, dopt);
+
+      int empty = 0;
+      for (int pe = 0; pe < d.nparts; ++pe)
+        if (d.zones.local_size(pe) == 0)
+          empty += 1;
+      if (empty > 0)
+        std::cerr
+            << "ume_partition: warning: " << empty << " of " << d.nparts
+            << " parts have no zones; the mesh has fewer zones than that\n";
+
+      if (do_metrics || !metrics_csv.empty() || !comm_matrix_file.empty()) {
+        Part::Metrics const met = Part::measure(mesh, d);
+        if (do_metrics)
+          Part::report(met, std::cout);
+
+        if (!metrics_csv.empty()) {
+          std::error_code ec;
+          auto const size = std::filesystem::file_size(metrics_csv, ec);
+          bool const fresh = static_cast<bool>(ec) || size == 0;
+          std::ofstream os(metrics_csv, std::ios::app);
+          if (!os) {
+            std::cerr << "ume_partition: cannot open \"" << metrics_csv
+                      << "\" for writing\n";
+            status = 3;
+            return;
+          }
+          if (fresh)
+            Part::report_csv_header(os);
+          Part::report_csv(met, zone_map_in.empty() ? method : "zone-map", os);
         }
 
-        /* From the decomposition: the extracted mesh no longer knows what its
-           entities were called in the input. */
-        if (do_global_ids) {
-          std::string const gpath = Part::rank_file(outbase, pe, "gid");
-          std::ofstream gos(gpath);
-          if (!gos) {
-            std::cerr << "ume_partition: cannot open \"" << gpath
+        if (!comm_matrix_file.empty()) {
+          std::ofstream os(comm_matrix_file);
+          if (!os) {
+            std::cerr << "ume_partition: cannot open \"" << comm_matrix_file
+                      << "\" for writing\n";
+            status = 3;
+            return;
+          }
+          Part::write_comm_matrix(met, os);
+        }
+      }
+
+      /* Only --check keeps the partitions.  A Mesh cannot be moved, so they are
+         held by pointer. */
+      std::vector<std::unique_ptr<Mesh>> kept;
+      for (int pe = 0; pe < d.nparts; ++pe) {
+        auto held = std::make_unique<Mesh>();
+        Mesh &part = *held;
+        Ume::attach_serial_transport(part);
+        Part::extract(mesh, d, pe, part);
+
+        std::cout << "  rank " << pe << ": " << part.zones.local_size() << '+'
+                  << part.zones.ghost_local_size() << " zones, "
+                  << part.points.local_size() << " points, "
+                  << part.sides.local_size() << '+'
+                  << part.sides.ghost_local_size() << " sides\n";
+
+        if (do_audit) {
+          Audit_Result const res = audit(part, std::cout, Audit_Options{});
+          if (!res.ok()) {
+            std::cerr << "ume_partition: rank " << pe << " failed the audit\n";
+            status = 1;
+          }
+        }
+        if (do_check)
+          kept.push_back(std::move(held));
+
+        if (do_write && status == 0) {
+          std::string const path = Part::rank_file(outbase, pe, "ume");
+          std::ofstream os(path);
+          if (!os) {
+            std::cerr << "ume_partition: cannot open \"" << path
                       << "\" for writing\n";
             status = 3;
             break;
           }
-          Part::write_global_ids(d, pe, gos);
+          part.write(os);
+          os.close();
+
+          Mesh check;
+          std::ifstream is(path);
+          check.read(is);
+          if (!(part == check)) {
+            std::cerr << "ume_partition: write/read round trip failed for rank "
+                      << pe << '\n';
+            status = 4;
+            break;
+          }
+
+          /* From the decomposition: the extracted mesh no longer knows what its
+             entities were called in the input. */
+          if (do_global_ids) {
+            std::string const gpath = Part::rank_file(outbase, pe, "gid");
+            std::ofstream gos(gpath);
+            if (!gos) {
+              std::cerr << "ume_partition: cannot open \"" << gpath
+                        << "\" for writing\n";
+              status = 3;
+              break;
+            }
+            Part::write_global_ids(d, pe, gos);
+          }
         }
       }
-    }
 
-    if (do_check && status == 0) {
-      std::vector<Mesh const *> ranks;
-      ranks.reserve(kept.size());
-      for (auto const &m : kept)
-        ranks.push_back(m.get());
+      if (do_check && status == 0) {
+        std::vector<Mesh const *> ranks;
+        ranks.reserve(kept.size());
+        for (auto const &m : kept)
+          ranks.push_back(m.get());
 
-      std::cout << "Cross-rank check\n";
-      Part::Check_Result const res =
-          Part::check_partitions(mesh, ranks, std::cout);
-      std::cout << "  " << res.checks - res.failed_checks << '/' << res.checks
-                << " checks passed";
-      if (!res)
-        std::cout << ", " << res.problems << " problems";
-      std::cout << std::endl;
-      if (!res)
-        status = 5;
-    }
+        std::cout << "Cross-rank check\n";
+        Part::Check_Result const res =
+            Part::check_partitions(mesh, ranks, std::cout);
+        std::cout << "  " << res.checks - res.failed_checks << '/' << res.checks
+                  << " checks passed";
+        if (!res)
+          std::cout << ", " << res.problems << " problems";
+        std::cout << std::endl;
+        if (!res)
+          status = 5;
+      }
+    }();
   } catch (std::invalid_argument const &e) {
     /* The exit code --topology's own invalid_argument gets. */
     std::cerr << "ume_partition: " << e.what() << '\n';
