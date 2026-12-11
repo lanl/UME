@@ -21,6 +21,7 @@
 
 #define TRACE_INIT 0
 
+#include "Ume/array_types.hh"
 #include "Ume/utils.hh"
 #include <cassert>
 
@@ -28,6 +29,16 @@
 #define IVWRITE(N) write_bin(os, ds().caccess_intv(N))
 #define IVREAD(N) read_bin(is, ds().access_intv(N))
 #define RESIZE(N, S) (ds().access_intv(N)).resize(S)
+
+/*! The INTA_T (managed Rank-1 int view) counterparts of the INTV_T macros
+    above. A Kokkos view has no `resize()` member and its `operator==` compares
+    allocation handles rather than contents, so these cannot simply reuse the
+    vector spellings. */
+#define IAEQOP(N) \
+  (Ume::array_equal(ds().caccess_inta(N), rhs.ds().caccess_inta(N)))
+#define IAWRITE(N) Ume::write_bin(os, ds().caccess_inta(N))
+#define IAREAD(N) Ume::read_bin(is, ds().access_inta(N))
+#define ARESIZE(N, S) Ume::array_resize(ds().access_inta(N), S)
 
 #if TRACE_INIT
 #include <iostream>

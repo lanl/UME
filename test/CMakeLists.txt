@@ -59,9 +59,11 @@ catch_discover_tests(ume_tests PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 4)
 # Note: UME_SERIAL is defined in the top-level CMakeLists.txt.
 
 add_executable(ume_gpu_tests
+  test_array_io.cc
   test_atomic_add.cc
   test_brick.cc
   test_loopback.cc
+  test_mem_pool.cc
   test_mesh.cc
   test_partition.cc
   test_scratch_arrays.cc
