@@ -25,9 +25,9 @@ namespace SOA_Idx {
 
 Corners::Corners(Mesh *mesh) : Entity{mesh} {
   // map: corner->index of characteristic point
-  ds().insert("m:c>p", std::make_unique<Ume::DS_Entry>(Types::INTV));
+  ds().insert("m:c>p", std::make_unique<Ume::DS_Entry>(Types::INTA));
   // map: corner->index of parent zone zone
-  ds().insert("m:c>z", std::make_unique<Ume::DS_Entry>(Types::INTV));
+  ds().insert("m:c>z", std::make_unique<Ume::DS_Entry>(Types::INTA));
   ds().insert("corner_vol", std::make_unique<VAR_corner_vol>(*this));
   ds().insert("corner_csurf", std::make_unique<VAR_corner_csurf>(*this));
   ds().insert("m:c>s", std::make_unique<VAR_corner_to_sides>(*this));
@@ -36,26 +36,26 @@ Corners::Corners(Mesh *mesh) : Entity{mesh} {
 void Corners::write(std::ostream &os) const {
   write_bin(os, std::string{"corners"});
   Entity::write(os);
-  IVWRITE("m:c>p");
-  IVWRITE("m:c>z");
+  IAWRITE("m:c>p");
+  IAWRITE("m:c>z");
 }
 
 void Corners::read(std::istream &is) {
   if (!read_tag(is, "corners"))
     return;
   Entity::read(is);
-  IVREAD("m:c>p");
-  IVREAD("m:c>z");
+  IAREAD("m:c>p");
+  IAREAD("m:c>z");
 }
 
 bool Corners::operator==(Corners const &rhs) const {
-  return (Entity::operator==(rhs) && EQOP("m:c>p") && EQOP("m:c>z"));
+  return (Entity::operator==(rhs) && IAEQOP("m:c>p") && IAEQOP("m:c>z"));
 }
 
 void Corners::resize(int const local, int const total, int const ghost) {
   Entity::resize(local, total, ghost);
-  RESIZE("m:c>p", total);
-  RESIZE("m:c>z", total);
+  ARESIZE("m:c>p", total);
+  ARESIZE("m:c>z", total);
 }
 
 bool Corners::VAR_corner_vol::init_() const {

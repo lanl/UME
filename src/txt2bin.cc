@@ -476,8 +476,12 @@ void read_corners(std::istream &is, Corners &corners, const int kkcl,
     const int kkcll, const int kkcgl) {
   int idx;
   corners.resize(kkcl, kkcll, kkcgl);
-  auto &p = corners.ds().access_intv("m:c>p");
-  auto &z = corners.ds().access_intv("m:c>z");
+  auto &p = corners.ds().access_inta("m:c>p");
+  auto &z = corners.ds().access_inta("m:c>z");
+  /* Filled element-wise on the host side; the device side is brought up to
+     date when a kernel next reads them. */
+  auto const h_p = Ume::host_write(p);
+  auto const h_z = Ume::host_write(z);
   for (int i = 0; i < kkcll; ++i) {
     idx = -1;
     is >> idx;
@@ -485,9 +489,10 @@ void read_corners(std::istream &is, Corners &corners, const int kkcl,
       std::cerr << "Face " << i + 1 << " read error" << std::endl;
       exit(1);
     }
-    is >> corners.mask[i] >> corners.comm_type[i] >> p[i] >> z[i] >> std::ws;
-    --p[i];
-    --z[i];
+    is >> corners.mask[i] >> corners.comm_type[i] >> h_p(i) >> h_z(i) >>
+        std::ws;
+    --h_p(i);
+    --h_z(i);
   }
   expect_line(is, "Ghost Corners");
   skip_line(is);

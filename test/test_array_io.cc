@@ -415,3 +415,60 @@ TEST_CASE("array_resize preserves contents", "[INTA_T]") {
     REQUIRE(h(7) == 21);
   }
 }
+
+/*! End-to-end check of the corner map migration: Corners::resize/write/read
+    and operator== must all work now that m:c>z and m:c>p are INTA_T. This is
+    the path txt2bin's write/read verification exercises. */
+TEST_CASE("corners round-trip with INTA corner maps", "[Mesh][INTA_T]") {
+  int const local = 24, total = 32, ghost = 8;
+
+  Ume::SOA_Idx::Mesh out;
+  out.corners.resize(local, total, ghost);
+
+  /* Both maps are array fields; fill them on the host side. */
+  auto &c2z = out.corners.ds().access_inta("m:c>z");
+  auto &c2p = out.corners.ds().access_inta("m:c>p");
+  REQUIRE(c2z.extent(0) == static_cast<size_t>(total));
+  REQUIRE(c2p.extent(0) == static_cast<size_t>(total));
+  {
+    auto const hz = Ume::host_overwrite(c2z);
+    auto const hp = Ume::host_overwrite(c2p);
+    for (int c = 0; c < total; ++c) {
+      hz(c) = (c * 7) % 11;
+      hp(c) = (c * 5) % 13;
+    }
+  }
+
+  for (int c = 0; c < total; ++c) {
+    out.corners.mask[c] = static_cast<short>(c % 3);
+    out.corners.comm_type[c] = c % 4;
+  }
+
+  std::stringstream iobuf;
+  out.corners.write(iobuf);
+
+  Ume::SOA_Idx::Mesh in;
+  in.corners.read(iobuf);
+
+  REQUIRE(in.corners.size() == total);
+  for (char const *map : {"m:c>z", "m:c>p"}) {
+    REQUIRE(in.corners.ds().caccess_inta(map).extent(0) ==
+        static_cast<size_t>(total));
+    REQUIRE(Ume::array_equal(out.corners.ds().caccess_inta(map),
+        in.corners.ds().caccess_inta(map)));
+  }
+  REQUIRE(out.corners == in.corners);
+
+  /* A difference in either map alone must make the corners compare unequal --
+     otherwise txt2bin's verification would silently pass on corrupt data. */
+  for (char const *map : {"m:c>z", "m:c>p"}) {
+    auto &in_map = in.corners.ds().access_inta(map);
+    Ume::host_write(in_map)(total / 2) += 1;
+
+    REQUIRE_FALSE(out.corners == in.corners);
+
+    /* Restore, so the next iteration tests its map in isolation. */
+    Ume::host_write(in_map)(total / 2) -= 1;
+    REQUIRE(out.corners == in.corners);
+  }
+}

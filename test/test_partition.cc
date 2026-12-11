@@ -27,7 +27,9 @@
 #include "Ume/Partition_Graph.hh"
 #include "Ume/Partition_Metrics.hh"
 #include "Ume/Partition_Reorder.hh"
+#include "Ume/array_types.hh"
 #include "Ume/face_area.hh"
+#include "Ume/index_map.hh"
 #include "Ume/mesh_audit.hh"
 #include "Ume/partition_check.hh"
 #include <algorithm>
@@ -1560,8 +1562,8 @@ TEST_CASE("decompose: ghosts name only entities the rank already holds",
     auto const &s2s3 = mesh.ds->caccess_intv("m:s>s3");
     auto const &s2s4 = mesh.ds->caccess_intv("m:s>s4");
     auto const &s2s2 = mesh.ds->caccess_intv("m:s>s2");
-    auto const &c2z = mesh.ds->caccess_intv("m:c>z");
-    auto const &c2p = mesh.ds->caccess_intv("m:c>p");
+    auto const c2z = Ume::host_index_map(*mesh.ds, "m:c>z");
+    auto const c2p = Ume::host_index_map(*mesh.ds, "m:c>p");
 
     for (int r = 0; r < c.nparts; ++r) {
       auto here = [r](Part::Entity_Layout const &l, int g) {
@@ -1849,7 +1851,7 @@ TEST_CASE(
         std::invalid_argument, MessageMatches(ContainsSubstring("side 0")));
   }
   SECTION("a corner in no zone") {
-    mesh.ds->access_intv("m:c>z")[0] = -1;
+    Ume::host_write(mesh.ds->access_inta("m:c>z"))(0) = -1;
     CHECK_THROWS_MATCHES(Part::build_decomposition(mesh, z2r, 2),
         std::invalid_argument, MessageMatches(ContainsSubstring("corner 0")));
   }
@@ -2544,8 +2546,8 @@ namespace {
 /*! Under `POINT_ADJACENT` such a zone brings one corner, so its coordinates
     are that point's, which every zone around the point contains. */
 std::map<int, std::vector<int>> one_point_ghost_zones(Mesh const &part) {
-  auto const &c2z = part.ds->caccess_intv("m:c>z");
-  auto const &c2p = part.ds->caccess_intv("m:c>p");
+  auto const c2z = Ume::host_index_map(*part.ds, "m:c>z");
+  auto const c2p = Ume::host_index_map(*part.ds, "m:c>p");
   std::map<int, std::vector<int>> points_of;
   for (int c = part.corners.local_size(); c < part.corners.size(); ++c)
     points_of[c2z[static_cast<std::size_t>(c)]].push_back(
@@ -2629,7 +2631,7 @@ void drop_ghost_zone(
   /* Last first, so the indices still to visit hold. */
   for (auto const &[layout, name] :
       {std::pair{&d.sides, "m:s>z"}, std::pair{&d.corners, "m:c>z"}}) {
-    auto const &e2z = mesh.ds->caccess_intv(name);
+    auto const e2z = Ume::host_index_map(*mesh.ds, name);
     for (int j = layout->ghost_local_size(r) - 1; j >= 0; --j)
       if (e2z[static_cast<std::size_t>(
               layout->global_index(r, layout->local_size(r) + j))] == z)
@@ -2768,7 +2770,9 @@ TEST_CASE("check: a ghost's map that only the serial mesh vouches for",
     map("m:s>p1")[side] = part.points.size();
   }
   SECTION("m:s>z is out of range") { map("m:s>z")[side] = part.zones.size(); }
-  SECTION("m:c>z is out of range") { map("m:c>z")[corner] = part.zones.size(); }
+  SECTION("m:c>z is out of range") {
+    Ume::host_write(part.ds->access_inta("m:c>z"))(corner) = part.zones.size();
+  }
   SECTION("m:f>z1/z2 names another ghost zone") {
     int const nl = part.zones.local_size(), n = part.zones.size();
     bool moved{false};
@@ -2808,8 +2812,8 @@ TEST_CASE("check: a point ghost sourced by another zone at its point is caught",
       int const pe = part.zones.src_pe[i];
       Mesh const &there = *s.parts[static_cast<std::size_t>(pe)];
       int const lp = s.d.points.local_index(pe, s.d.points.global_index(r, p));
-      auto const &c2p = there.ds->caccess_intv("m:c>p");
-      auto const &c2z = there.ds->caccess_intv("m:c>z");
+      auto const c2p = Ume::host_index_map(*there.ds, "m:c>p");
+      auto const c2z = Ume::host_index_map(*there.ds, "m:c>z");
       for (int c = 0; c < there.corners.local_size() && !moved; ++c) {
         int const z = c2z[static_cast<std::size_t>(c)];
         if (c2p[static_cast<std::size_t>(c)] == lp &&
@@ -2889,7 +2893,9 @@ TEST_CASE("check: an array of the wrong length is reported and not read",
         std::to_string(rank.sides.size()) + " sides";
   }
   SECTION("on the serial mesh") {
-    s.mesh.ds->access_intv("m:c>p").resize(10);
+    auto const map = Ume::host_index_map(*s.mesh.ds, "m:c>p");
+    Ume::assign_index_map(
+        *s.mesh.ds, "m:c>p", std::vector<int>(map.begin(), map.begin() + 10));
     expected = "the serial mesh: m:c>p has 10 entries for " +
         std::to_string(s.mesh.corners.size()) + " corners";
   }

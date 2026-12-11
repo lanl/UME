@@ -235,6 +235,17 @@ void update_entity(Ume::DS_Types::INTV_T &map, const int iter_start,
   }
 }
 
+//! update_entity for an array (host and device) map
+/*! Applied to the host side, which host_write() syncs first: the copied half
+    is derived from the original half. */
+void update_entity(Ume::DS_Types::INTA_T &map, const int iter_start,
+    const int iter_end, const int delta) {
+  auto const h_map = Ume::host_write(map);
+  for (int e = iter_start; e < iter_end; ++e) {
+    h_map(e) = offset_index(h_map(e - iter_start), delta);
+  }
+}
+
 void stitch(Ume::SOA_Idx::Mesh &mesh, const int dim) {
   //! ----- Points -----
   // Double Number of Points
@@ -293,8 +304,8 @@ void stitch(Ume::SOA_Idx::Mesh &mesh, const int dim) {
   double_entity_count(mesh.corners);
 
   // Update Corner Maps of new Corners
-  auto &c_to_p_map = mesh.ds->access_intv("m:c>p");
-  auto &c_to_z_map = mesh.ds->access_intv("m:c>z");
+  auto &c_to_p_map = mesh.ds->access_inta("m:c>p");
+  auto &c_to_z_map = mesh.ds->access_inta("m:c>z");
 
   update_entity(c_to_p_map, original_corners_total, new_corners_total,
       original_points_total);

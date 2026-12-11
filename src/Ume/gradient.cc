@@ -30,8 +30,8 @@ using VEC3_T = DS_Types::VEC3_T;
 
 void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
     VEC3V_T &zone_gradient, VEC3V_T &point_gradient) {
-  auto const &c_to_z_map = mesh.ds->caccess_intv("m:c>z");
-  auto const &c_to_p_map = mesh.ds->caccess_intv("m:c>p");
+  auto const c_to_z_map = Ume::device_read(mesh.ds->caccess_inta("m:c>z"));
+  auto const c_to_p_map = Ume::device_read(mesh.ds->caccess_inta("m:c>p"));
   int const num_local_corners = mesh.corners.local_size();
   auto const &corner_type = mesh.corners.mask;
   auto const &corner_volume = mesh.ds->caccess_dblv("corner_vol");
@@ -51,14 +51,10 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
 
   Kokkos::View<Vec3 *, HostSpace> h_point_gradient(
       point_gradient.data(), point_gradient.size());
-  Kokkos::View<const int *, HostSpace> h_c_to_z_map(
-      c_to_z_map.data(), c_to_z_map.size());
   Kokkos::View<const double *, HostSpace> h_corner_volume(
       corner_volume.data(), corner_volume.size());
   Kokkos::View<const double *, HostSpace> h_zone_field(
       zone_field.data(), zone_field.size());
-  Kokkos::View<const int *, HostSpace> h_c_to_p_map(
-      c_to_p_map.data(), c_to_p_map.size());
   Kokkos::View<const short *, HostSpace> h_corner_type(
       corner_type.data(), corner_type.size());
   Kokkos::View<Vec3 *, HostSpace> h_zone_gradient(
@@ -75,15 +71,11 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
 
   auto d_point_gradient =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_point_gradient);
-  auto d_c_to_z_map =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_c_to_z_map);
   auto d_corner_volume =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_corner_volume);
   auto d_zone_field =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_zone_field);
 
-  auto d_c_to_p_map =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_c_to_p_map);
   auto d_corner_type =
       Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_corner_type);
   auto d_zone_gradient =
@@ -105,8 +97,8 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
       KOKKOS_LAMBDA(const int c) {
         if (d_corner_type(c) >= 1) {
           // Only operate on interior corners
-          int const z = d_c_to_z_map(c);
-          int const p = d_c_to_p_map(c);
+          int const z = c_to_z_map(c);
+          int const p = c_to_p_map(c);
           ume_atomic_add(&d_point_volume(p), d_corner_volume(c));
           ume_atomic_add(&d_point_gradient(p), d_csurf(c) * d_zone_field(z));
         }
@@ -159,7 +151,7 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
       KOKKOS_LAMBDA(const int corner_idx) {
         if (d_corner_type(corner_idx) >= 1) {
           // Only operate on interior corners
-          int const zone_idx = d_c_to_z_map(corner_idx);
+          int const zone_idx = c_to_z_map(corner_idx);
           ume_atomic_add(&d_zone_volume(zone_idx), d_corner_volume(corner_idx));
         }
       });
@@ -170,8 +162,8 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
       KOKKOS_LAMBDA(const int corner_idx) {
         if (d_corner_type(corner_idx) >=
             1) { //  continue; // Only operate on interior corners
-          int const zone_idx = d_c_to_z_map(corner_idx);
-          int const point_idx = d_c_to_p_map(corner_idx);
+          int const zone_idx = c_to_z_map(corner_idx);
+          int const point_idx = c_to_p_map(corner_idx);
           double const c_z_vol_ratio =
               d_corner_volume(corner_idx) / d_zone_volume(zone_idx);
           ume_atomic_add(&d_zone_gradient(zone_idx),
@@ -191,7 +183,7 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
   auto const &corner_volume = mesh.ds->caccess_dblv("corner_vol");
   auto const &point_normal = mesh.ds->caccess_vec3v("point_norm");
   auto const &p_to_c_map = mesh.ds->caccess_intrr("m:p>rc");
-  auto const &c_to_z_map = mesh.ds->caccess_intv("m:c>z");
+  auto const &c_to_z_map = mesh.ds->caccess_inta("m:c>z");
   auto const &point_type = mesh.points.mask;
 
   int const num_points = mesh.points.size();
@@ -200,8 +192,7 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
   DBLV_T point_volume(num_points, 0.0);
   point_gradient.assign(num_points, VEC3_T(0.0));
 
-  Kokkos::View<const int *, HostSpace> h_c_to_z_map(
-      c_to_z_map.data(), c_to_z_map.size());
+  auto const h_c_to_z_map = Ume::host_read(c_to_z_map);
   Kokkos::View<const double *, HostSpace> h_corner_volume(
       corner_volume.data(), corner_volume.size());
   Kokkos::View<double *, HostSpace> h_point_volume(
@@ -255,7 +246,7 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
 void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
     VEC3V_T &zone_gradient, VEC3V_T &point_gradient) {
   auto const &z_to_c_map = mesh.ds->caccess_intrr("m:z>c");
-  auto const &c_to_p_map = mesh.ds->caccess_intv("m:c>p");
+  auto const &c_to_p_map = mesh.ds->caccess_inta("m:c>p");
   int const num_local_zones = mesh.zones.local_size();
   auto const &zone_type = mesh.zones.mask;
   auto const &corner_volume = mesh.ds->caccess_dblv("corner_vol");
@@ -268,8 +259,7 @@ void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLV_T const &zone_field,
       zone_type.data(), zone_type.size());
   Kokkos::View<const double *, HostSpace> h_corner_volume(
       corner_volume.data(), corner_volume.size());
-  Kokkos::View<const int *, HostSpace> h_c_to_p_map(
-      c_to_p_map.data(), c_to_p_map.size());
+  auto const h_c_to_p_map = Ume::host_read(c_to_p_map);
   Kokkos::View<Vec3 *, HostSpace> h_zone_gradient(
       zone_gradient.data(), zone_gradient.size());
   Kokkos::View<Vec3 *, HostSpace> h_point_gradient(

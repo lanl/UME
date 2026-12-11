@@ -17,7 +17,9 @@
 */
 
 #include "Ume/Brick_Mesh.hh"
+#include "Ume/array_types.hh"
 #include "Ume/gradient.hh"
+#include "Ume/index_map.hh"
 #include "Ume/mesh_audit.hh"
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -348,7 +350,7 @@ TEST_CASE("brick: gradient of a linear field is exact on a uniform stencil",
     auto const &zmask = mesh.zones.mask;
     auto const &pmask = mesh.points.mask;
     auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
-    auto const &c2p = mesh.ds->caccess_intv("m:c>p");
+    auto const c2p = Ume::host_index_map(*mesh.ds, "m:c>p");
 
     //! Is every cell touching this point of the same type?
     auto uniform_stencil = [&](int const p) {
@@ -421,7 +423,7 @@ TEST_CASE("brick: gradzatz and gradzatz_invert agree", "[brick][gradient]") {
     auto const &pmask = mesh.points.mask;
     auto const &zmask = mesh.zones.mask;
     auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
-    auto const &c2p = mesh.ds->caccess_intv("m:c>p");
+    auto const c2p = Ume::host_index_map(*mesh.ds, "m:c>p");
     int delta_zone{-1};
     for (int z = 0; z < mesh.zones.local_size() && delta_zone < 0; ++z) {
       if (zmask[z] < 1)
@@ -483,7 +485,7 @@ TEST_CASE("audit: a facet whose second side is a ghost still has two sides",
      that names it, and every corner that names it all go to mask 0
      together. */
   auto const &s2z = mesh.ds->caccess_intv("m:s>z");
-  auto const &c2z = mesh.ds->caccess_intv("m:c>z");
+  auto const c2z = Ume::host_index_map(*mesh.ds, "m:c>z");
   int ghost_zone = -1;
   for (int z = 0; z < mesh.zones.size(); ++z)
     if (mesh.zones.mask[static_cast<size_t>(z)] > 0) {
@@ -782,8 +784,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
     /* Force the zone-to-corner map, then move a corner to another zone.  The
        derived map is cached, so the operators would keep using the old one. */
     [[maybe_unused]] auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
-    auto &c2z = mesh.ds->access_intv("m:c>z");
-    c2z[0] = mesh.zones.size() - 1;
+    Ume::host_write(mesh.ds->access_inta("m:c>z"))(0) = mesh.zones.size() - 1;
 
     SOA_Idx::Audit_Options derived_opts;
     derived_opts.topology = false;
@@ -799,7 +800,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
 
   SECTION("a report past max_reports is left out whole") {
     [[maybe_unused]] auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
-    mesh.ds->access_intv("m:c>z")[0] = mesh.zones.size() - 1;
+    Ume::host_write(mesh.ds->access_inta("m:c>z"))(0) = mesh.zones.size() - 1;
 
     SOA_Idx::Audit_Options derived_opts;
     derived_opts.topology = false;
@@ -844,7 +845,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   /* A map that would index out of bounds has to disable the groups that would
      do the indexing, rather than let them run into undefined behavior. */
   SECTION("an unusable map disables the derived and geometry groups") {
-    mesh.ds->access_intv("m:c>p")[0] = -1;
+    Ume::host_write(mesh.ds->access_inta("m:c>p"))(0) = -1;
     auto const res = SOA_Idx::audit(mesh, report, {});
     INFO(report.str());
     CHECK_FALSE(res.ok());
@@ -860,7 +861,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
     /* Demote every corner at one point to a boundary corner, as a "boundary
        whenever its point is" mask convention would; gradzatp's point_volume
        is then zero there. */
-    auto const &c2p = mesh.ds->caccess_intv("m:c>p");
+    auto const c2p = Ume::host_index_map(*mesh.ds, "m:c>p");
     int const victim = c2p[0];
     for (int c = 0; c < mesh.corners.local_size(); ++c)
       if (c2p[c] == victim)
@@ -957,7 +958,10 @@ TEST_CASE("audit: an array of the wrong length is reported", "[brick][audit]") {
     expected = "m:s>z has 10 entries for " + std::to_string(nsides) + " sides";
   }
   SECTION("a long map") {
-    mesh.ds->access_intv("m:c>z").push_back(0);
+    auto const map = Ume::host_index_map(*mesh.ds, "m:c>z");
+    std::vector<int> longer(map.begin(), map.end());
+    longer.push_back(0);
+    Ume::assign_index_map(*mesh.ds, "m:c>z", longer);
     expected = "m:c>z has " + std::to_string(ncorners + 1) + " entries for " +
         std::to_string(ncorners) + " corners";
   }
