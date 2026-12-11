@@ -56,8 +56,11 @@ public:
               host.data(), host.size()));
       device_ = fresh;
       current_ = true;
-#ifndef NDEBUG
+#ifdef NDEBUG
+      has_shadow_ = false;
+#else
       shadow_ = host;
+      has_shadow_ = true;
 #endif
     }
     assert(snapshot_matches(host) &&
@@ -70,18 +73,23 @@ public:
   void invalidate() { current_ = false; }
 
 #ifndef NDEBUG
-  //! Whether `host` still holds what view() last uploaded (debug builds)
+  //! Whether `host` still holds what view() last uploaded, or true if that
+  //! upload took no shadow (debug builds)
   bool snapshot_matches(std::vector<T> const &host) const {
-    return host == shadow_;
+    return !has_shadow_ || host == shadow_;
   }
 #endif
 
 private:
   mutable view_type device_;
   mutable bool current_ = false;
-#ifndef NDEBUG
+  /* Present whatever NDEBUG is: this header is installed, and a consumer may
+     be compiled with the other setting than the library, so the layout must
+     not depend on it. An upload compiled with NDEBUG takes no shadow and
+     clears has_shadow_, and a view() compiled without it then skips the
+     comparison. */
+  mutable bool has_shadow_ = false;
   mutable std::vector<T> shadow_;
-#endif
 };
 
 } // namespace Ume

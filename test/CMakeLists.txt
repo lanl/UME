@@ -63,6 +63,8 @@ add_executable(ume_gpu_tests
   test_atomic_add.cc
   test_brick.cc
   test_device_mirror.cc
+  test_device_mirror_layout.cc
+  device_mirror_layout_other.cc
   test_loopback.cc
   test_mem_pool.cc
   test_mesh.cc
