@@ -18,6 +18,7 @@
 
 #include "Ume/Comm_Neighbors.hh"
 #include "Ume/DS_Types.hh"
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 
@@ -28,14 +29,15 @@ namespace Comm {
 //! Operations performed during gather communications
 enum class Op { OVERWRITE, MAX, MIN, SUM };
 
+//! Write `val` into the buffer, returning the position after it
 template <class DST, class OutputIt>
 OutputIt pack(DST const &val, OutputIt d_first) {
   if constexpr (std::is_scalar_v<DST>) {
     *d_first++ = val;
+    return d_first;
   } else {
-    std::copy(std::begin(val), std::end(val), d_first);
+    return std::copy(std::begin(val), std::end(val), d_first);
   }
-  return d_first;
 }
 
 template <class InputIt, class DST> InputIt unpack(InputIt first, DST &val) {

@@ -24,7 +24,7 @@ namespace Ume {
 
 //! A simple elapsed-time class
 class Timer {
-  typedef std::chrono::system_clock CLOCK_T;
+  using CLOCK_T = std::chrono::steady_clock;
 
 public:
   void start() {

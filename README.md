@@ -19,6 +19,12 @@ C++20. The basic steps for building UME are:
   2. Do a cmake configuration step; 
   3. Build the libraries and executables.
 
+UME uses the C++20 `<format>` header, so it needs GCC 13 or later,
+or Clang 17 or later. Clang on Linux uses the system's libstdc++,
+which then has to come from GCC 13 or later as well. CI builds UME
+with ubuntu-24.04's g++ 13, and with clang++ against that runner's
+libstdc++.
+
 The primary product of UME is a library and header files, as well as
 some example driver executables.
 
@@ -68,7 +74,16 @@ CMake options that are not package-specific include:
   Sanitizer (ASAN) and Undefined Behavior Sanitizer (UBSAN). Note that
   this requires building with a compatible LLVM-based compiler. This
   option is provided for developers. When using this option, it is
-  recommended to have the `llvm-symbolizer` in `$PATH`.
+  recommended to have the `llvm-symbolizer` in `$PATH`. UBSAN's
+  integer checks would also report the unsigned wraparound and
+  sign-changing conversions that libstdc++'s and Kokkos's headers do on
+  purpose; `test/ubsan.ignorelist` keeps those checks out of those
+  headers at build time, through `-fsanitize-ignorelist`, so nothing is
+  passed to the tests at run time.
+* `UME_MULTIRANK_TESTS=YES` registers the tests that run on two ranks
+  under `mpiexec`, and requires `USE_MPI=YES` and `USE_CATCH2=YES`. It is
+  off by default, since the ranks connect over a local socket, which a
+  sandboxed build may not be allowed to open.
 
 ### Build command
 
@@ -85,9 +100,11 @@ Refer to the [this guide](doc/building-mi300.md) on how to build UME for the MI3
 
 After a successful build, two example driver executables will be
 generated that are of interest to the general community: `ume_serial`
-and `ume_mpi`.  Each exercises the gradient operators found in the
-`Ume/gradient.hh` headers.  The MPI version `ume_mpi` is the most
-realistic. The usage is:
+and `ume_mpi`.  `ume_serial` reads mesh files and computes some derived
+mesh variables.  `ume_mpi` is the most realistic: it exercises the
+gradient operators found in the `Ume/gradient.hh` header, and exits
+with a failure status if the two gradient kernels disagree or either
+yields a NaN.  The usage is:
 ```shell
 % ume_serial <filename>
 ```

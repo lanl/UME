@@ -37,6 +37,7 @@ public:
       Buffers<DS_Types::DBLV_T> &recvs) override;
   void exchange(Buffers<DS_Types::VEC3V_T> const &sends,
       Buffers<DS_Types::VEC3V_T> &recvs) override;
+  bool does_exchanges() const override { return true; }
   int stop() override;
   void abort(char const *const message) override;
 
@@ -55,6 +56,9 @@ public:
     }
     return virtual_pe;
   }
+  //! Whether `local` is true on any rank
+  /*! Collective: every rank has to call it, and each gets the same answer. */
+  bool any_rank(bool local) const;
   constexpr int pe() const { return rank_; }
   constexpr int numpe() const { return numpe_; }
   int id() const override { return rank_; }
