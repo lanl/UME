@@ -97,8 +97,8 @@ std::vector<int> face_point_counts(SOA_Idx::Mesh const &mesh) {
 //! The flat area of each face, indexed by face
 /*! The side surface vectors of one face come in pairs, one side from each of
     the two zones behind it, so the ring sums to twice the area.  Halving is
-    the same answer `calc_face_area` reaches by tagging each side's `m:s>s2`
-    partner, and here every face of interest has both of its rings real. */
+    the same answer `calc_face_area` reaches by counting one side of each
+    `m:s>s2` pair; here every face of interest has both of its rings real. */
 std::vector<double> face_areas(SOA_Idx::Mesh const &mesh) {
   int const sll = mesh.sides.size(), fll = mesh.faces.size();
   auto const &smask = mesh.sides.mask;

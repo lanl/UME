@@ -27,6 +27,7 @@
 #include "Ume/Partition_Graph.hh"
 #include "Ume/Partition_Metrics.hh"
 #include "Ume/Partition_Reorder.hh"
+#include "Ume/face_area.hh"
 #include "Ume/mesh_audit.hh"
 #include "Ume/partition_check.hh"
 #include <algorithm>
@@ -1630,6 +1631,22 @@ long lonely_facets(Mesh const &mesh, Part::Decomposition const &d) {
   return lonely;
 }
 
+//! Check that rank `r`'s `m:s>s3`/`m:s>s4` name their serial partners
+/*! A rank holds a (zone, face) ring whole or not at all, so both partners
+    are always there. */
+void check_rings(
+    Mesh const &mesh, Part::Decomposition const &d, int r, Mesh const &part) {
+  for (char const *name : {"m:s>s3", "m:s>s4"}) {
+    INFO(name);
+    auto const &src = mesh.ds->caccess_intv(name);
+    auto const &dst = part.ds->caccess_intv(name);
+    for (int s = 0; s < part.sides.size(); ++s)
+      CHECK(dst[static_cast<std::size_t>(s)] ==
+          d.sides.local_index(
+              r, src[static_cast<std::size_t>(d.sides.global_index(r, s))]));
+  }
+}
+
 } // namespace
 
 TEST_CASE("decompose: every (face, edge) keeps both its sides", "[partition]") {
@@ -1666,6 +1683,53 @@ TEST_CASE("decompose: without ghosts a cut face loses a side", "[partition]") {
   CHECK(ghost_sides > 0);
   CHECK(ghost_corners > 0);
   CHECK(lonely_facets(m2, full) == 0);
+}
+
+TEST_CASE(
+    "extract: without ghosts a cut side is its own m:s>s2", "[partition]") {
+  /* calc_face_area reads side_type(s2) unchecked and counts a side only if
+     s <= s2, so a side whose partner is on another rank must name itself. */
+  Case c{mixed_spec(), "slab-x", 3};
+  Mesh mesh;
+  Part::Decompose_Options dopt;
+  dopt.ghosts = Part::Ghost_Depth::NONE;
+  Part::Decomposition const d = decompose(mesh, c, dopt);
+  auto const &src_s2s2 = mesh.ds->caccess_intv("m:s>s2");
+  Ume::DS_Types::DBLV_T serial_area(
+      static_cast<std::size_t>(mesh.faces.size()));
+  Ume::calc_face_area(mesh, serial_area);
+
+  int cut = 0;
+  for (int r = 0; r < c.nparts; ++r) {
+    INFO("rank " << r);
+    Mesh part;
+    Ume::attach_serial_transport(part);
+    Part::extract(mesh, d, r, part);
+
+    auto const &s2s2 = part.ds->caccess_intv("m:s>s2");
+    int const sll = part.sides.size();
+    for (int s = 0; s < sll; ++s) {
+      int const gp =
+          src_s2s2[static_cast<std::size_t>(d.sides.global_index(r, s))];
+      int const lp = gp >= 0 ? d.sides.local_index(r, gp) : -1;
+      int const p = s2s2[static_cast<std::size_t>(s)];
+      CHECK((p >= 0 && p < sll));
+      CHECK(p == (lp >= 0 ? lp : s));
+      cut += lp < 0 ? 1 : 0;
+    }
+    check_rings(mesh, d, r, part);
+
+    /* A COPY face gets its area from its SOURCE's rank, which is not here. */
+    Ume::DS_Types::DBLV_T area(static_cast<std::size_t>(part.faces.size()));
+    Ume::calc_face_area(part, area);
+    for (int f = 0; f < part.faces.size(); ++f)
+      if (part.faces.comm_type[static_cast<std::size_t>(f)] !=
+          SOA_Idx::Entity::COPY)
+        CHECK(area[static_cast<std::size_t>(f)] ==
+            Catch::Approx(serial_area[static_cast<std::size_t>(
+                d.faces.global_index(r, f))]));
+  }
+  CHECK(cut > 0);
 }
 
 TEST_CASE("decompose: boundary zones follow their real zone", "[partition]") {
@@ -1857,6 +1921,7 @@ TEST_CASE("extract: every partition passes the mesh audit", "[partition]") {
           SOA_Idx::audit(part, report, SOA_Idx::Audit_Options{}).ok();
       INFO(report.str());
       CHECK(ok);
+      check_rings(mesh, d, r, part);
     }
   }
 }

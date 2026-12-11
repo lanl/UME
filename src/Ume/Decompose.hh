@@ -29,9 +29,8 @@
   `myCpys`/`mySrcs` carry the shared entities.
 
   Ghost zones exist even though the shared-point gathscat is what makes the
-  kernels correct, because `calc_face_area` writes through `m:s>s2` for every
-  real side including one on a cut face, and the audit requires every corner's
-  `m:c>p` to be in range.
+  kernels correct, because the audit requires each (face, edge) to have two
+  sides, each the other's `m:s>s2`, and without them a cut face has one.
 
   ### Local index order
 
@@ -67,8 +66,8 @@ namespace Part {
 //! How far a rank reaches into its neighbors for ghost zones
 enum class Ghost_Depth {
   /*! No ghost zones at all.  A cut face then has only one zone behind it and
-      its sides have no `m:s>s2` partner, which trips the audit and breaks
-      `calc_face_area`; diagnostic use only. */
+      its sides are their own `m:s>s2` partners: `calc_face_area` counts each
+      once, but the audit fails; diagnostic use only. */
   NONE,
   //! Every zone sharing a face with a local zone
   FACE_ADJACENT,

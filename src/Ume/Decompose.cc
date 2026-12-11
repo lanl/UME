@@ -717,23 +717,23 @@ void extract(SOA_Idx::Mesh const &src, Decomposition const &d, int pe,
   remap("m:s>c2", s, c, "m:s>c2");
 
   /* The side-to-side maps are the only ones that can leave this rank.  A
-     ghost side's `m:s>s5` is on a face of the ghost zone we did not import;
-     it becomes -1, the mesh format's "no partner".  Nothing dereferences s5,
-     and every `Auditor::connectivity` check on it gates on `usable()`, which
-     a ghost side fails.
-
-     With `Ghost_Depth::NONE` a cut side's `m:s>s2` has nothing to pair with.
-     It stays a self-reference, not -1, because `calc_face_area` and
-     `VAR_point_norm` index through s2 without a bounds check. */
+     partner that is not here becomes -1, the mesh format's "no partner", as
+     a ghost side's `m:s>s5` does when it is on a face of the ghost zone we
+     did not import; every `Auditor::connectivity` check on s5 gates on
+     `usable()`, which a ghost side fails.  `m:s>s3` and `s4` stay on one
+     (zone, face) ring, which is imported whole, so they always resolve.
+     `m:s>s2` resolves unless the ghosts are `Ghost_Depth::NONE`; then a cut
+     side names itself: `calc_face_area` reads `side_type(s2)` unchecked and
+     counts a side only if `s <= s2`. */
   for (char const *name : {"m:s>s2", "m:s>s3", "m:s>s4", "m:s>s5"}) {
-    bool const is_s5 = std::string_view{name} == "m:s>s5";
+    bool const is_s2 = std::string_view{name} == "m:s>s2";
     auto const &in = src.ds->caccess_intv(name);
     auto &out = dst.ds->access_intv(name);
     for (int l = 0; l < s.size(); ++l) {
       int const gp = in[static_cast<std::size_t>(s.global(l))];
       int const partner = (gp >= 0) ? s[gp] : -1;
       out[static_cast<std::size_t>(l)] =
-          (partner >= 0) ? partner : (is_s5 ? -1 : l);
+          (partner >= 0) ? partner : (is_s2 ? l : -1);
     }
   }
 

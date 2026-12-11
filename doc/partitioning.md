@@ -177,14 +177,16 @@ corners with `cmask >= 1` and then does `points.gathscat(SUM, ...)`, so if
 ranks A and B each own some zones around point *p*, each contributes its own
 corners and the SUM reproduces the serial value exactly.
 
-Two other requirements force the ghost layer to exist.  `calc_face_area` writes
-`d_side_tag(s2)` unconditionally, so `m:s>s2` must be in range for every real
-side, including one on a cut face.  And `Auditor::ranges` requires `m:c>p` in
-range and `m:c>z >= 0` for every corner, ghosts included.
+The audit is what needs the layer: each (face, edge) must have two sides, each
+the other's `m:s>s2`, and without ghosts a cut face has one.  The layer must in
+turn pass `Auditor::ranges`, which requires every corner, ghosts included, to
+have `m:c>p` in range and `m:c>z >= 0`.
 
-`--ghosts none` turns the layer off.  It is a diagnostic: it breaks
-`calc_face_area` and trips the audit, and the tests use it to show that the
-ghost layer is needed.
+`--ghosts none` turns the layer off, as a diagnostic.  A cut side is then its
+own `m:s>s2`, because `calc_face_area` reads `side_type(s2)` unchecked; any
+other side map `extract` cannot resolve becomes -1.  Each face a rank computes
+still gets its full area, the audit reports "side N is its own s2", and the
+tests use it to show that the ghost layer is needed.
 
 ### What a rank imports
 
