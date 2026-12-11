@@ -19,10 +19,16 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <cxxabi.h>
 #ifdef HAVE_MPI
 #include <mpi.h>
 #endif
-#ifndef __CUDACC__
+/* libunwind is host-only, so it stays out of the device passes as well as
+   the CUDA builds: HIP compiles this file for the GPU too. On an MI300A, with
+   Kokkos' OpenMP backend adding -fopenmp, that pass stopped on an undeclared
+   unw_strerror -- most likely because it found LLVM's own libunwind.h, which
+   lacks unw_strerror before LLVM 22, instead of the system one. */
+#if !defined(__CUDACC__) && !defined(__HIP_DEVICE_COMPILE__)
 #ifndef NO_LIBUNWIND
 #define UNW_LOCAL_ONLY
 #include <libunwind.h>
@@ -30,19 +36,19 @@
 #endif
 
 static bool ume_is_initialized = false;
-[[maybe_unused]] static bool ume_is_finalized = false;
+static bool ume_is_finalized = false;
 
 namespace {
 
 void show_backtrace() {
-#ifndef __CUDACC__
+#if !defined(__CUDACC__) && !defined(__HIP_DEVICE_COMPILE__)
 #ifdef NO_LIBUNWIND
   std::printf("No libunwind backtrace available on this platform.\n");
 #else
   /* Limit on the number of stack frames output.
    * Set to a large number to disable. */
   constexpr int max_stack_frames = 0xFFFF;
-  constexpr int namelen = 512;
+  constexpr int namelen = 0xFFF;
 
   unw_context_t uc;
   if (unw_getcontext(&uc)) {
@@ -69,9 +75,16 @@ void show_backtrace() {
           ip = 0xDEADBEEF;
         if (unw_get_reg(&cursor, UNW_REG_SP, &sp))
           sp = 0xDEADBEEF;
+        /* Demangle the C++ symbol name when we can; __cxa_demangle returns
+           null and a non-zero status for anything it cannot parse (a C symbol,
+           for instance), in which case fall back to the raw name. */
+        int status = 0;
+        char *demangled = abi::__cxa_demangle(procname, nullptr, nullptr,
+            &status);
         std::printf("%2d: ip = %#010lx, sp = %#014lx: %s\n", stack_frame_count,
             static_cast<unsigned long>(ip), static_cast<unsigned long>(sp),
-            procname);
+            status == 0 ? demangled : procname);
+        std::free(demangled);
       }
     }
     stack_frame_count += 1;
@@ -138,6 +151,19 @@ namespace Ume {
 void initialize(int &argc, char *argv[]) {
   Kokkos::initialize(argc, argv);
 
+  /* Several drivers report a bad input by calling exit() from deep inside a
+     parser, which skips the finalize() at the end of main.  Kokkos then tears
+     its backend down during static destruction, which the CUDA backend reports
+     as a cudaErrorCudartUnloading abort -- turning a clean "bad input" exit
+     into a crash.  Registering finalize() here, after Kokkos::initialize has
+     constructed its own statics, means exit() runs it first.  finalize() is
+     idempotent, so the normal path that calls it explicitly is unaffected. */
+  static bool at_exit_registered = false;
+  if (!at_exit_registered) {
+    at_exit_registered = true;
+    std::atexit([] { finalize(); });
+  }
+
   if (!GetMemPool().IsInitialized()) {
     GetMemPool().IsInitialized() = true;
 
@@ -159,9 +185,12 @@ void initialize(int &argc, char *argv[]) {
   ume_is_initialized = true;
 }
 
-/* First finalize the memory pool, then Kokkos */
+/* First finalize the memory pool, then Kokkos.
+   Idempotent: initialize() registers this with atexit() to cover the drivers
+   that exit() out of a parser, so it can run both explicitly and again at
+   exit. */
 void finalize() {
-  if (ume_is_initialized) {
+  if (ume_is_initialized && !ume_is_finalized) {
     GetMemPool().Pool().Finalize();
     Kokkos::finalize();
   }
