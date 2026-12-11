@@ -895,6 +895,29 @@ if(TARGET ume_mpi)
       "-DEXPECT=unknown option \"-n\".*Usage: ume_mpi \\[options\\] <basename>"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_unknown_field
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=lower-interior$<SEMICOLON>--field$<SEMICOLON>bogus"
+      -DSTATUS=1
+      "-DEXPECT=field after --field is spike or quadratic, got \"bogus\".*Usage: ume_mpi \\[options\\] <basename>"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_missing_field
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=lower-interior$<SEMICOLON>--field"
+      -DSTATUS=1
+      "-DEXPECT=--field needs spike or quadratic.*Usage: ume_mpi \\[options\\] <basename>"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  # The quadratic field seeds no zone, so a rank without an interior zone
+  # runs; ume_mpi_no_interior_zone, on the same mesh, is the control.
+  add_test(NAME ume_mpi_quadratic_no_interior_zone
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=no-zones$<SEMICOLON>--field$<SEMICOLON>quadratic"
+      -DSTATUS=0
+      "-DEXPECT=Checking gradient result.*Done\\."
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_argument_after_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i$<SEMICOLON>2$<SEMICOLON>extra"
@@ -907,7 +930,9 @@ if(TARGET ume_mpi)
     ume_mpi_nan_gradient_reported ume_mpi_long_basename ume_mpi_truncated_mesh
     ume_mpi_negative_iteration_count ume_mpi_trailing_garbage_iteration_count
     ume_mpi_iteration_count ume_mpi_missing_iteration_count
-    ume_mpi_unknown_argument ume_mpi_argument_after_iteration_count PROPERTIES
+    ume_mpi_unknown_argument ume_mpi_argument_after_iteration_count
+    ume_mpi_unknown_field ume_mpi_missing_field
+    ume_mpi_quadratic_no_interior_zone PROPERTIES
     FIXTURES_REQUIRED ume_mpi_zone_mask_meshes
     TIMEOUT 90)
 
@@ -1345,6 +1370,144 @@ if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
     WORKING_DIRECTORY ${PARTITION_WORKDIR})
   set_tests_properties(partition_mpi_compare PROPERTIES
     FIXTURES_REQUIRED "parts;zgradref")
+
+  # The spike's gradients are zero outside its stencil, so the comparison
+  # above passes with the point gradients' exchange left out; the quadratic
+  # field's are nonzero along every rank boundary.  The field comes from the
+  # reference.
+  add_test(NAME partition_mpi_reference_quadratic
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+            ${MPIEXEC_PREFLAGS} $<TARGET_FILE:ume_mpi> ${MPIEXEC_POSTFLAGS}
+            ref --field quadratic --dump-grad zgrad_quadratic.ref
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_reference_quadratic PROPERTIES
+    FIXTURES_REQUIRED refpart FIXTURES_SETUP zgradrefquad)
+  add_test(NAME partition_mpi_compare_quadratic
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 3 ${_oversubscribe}
+            ${MPIEXEC_PREFLAGS} $<TARGET_FILE:ume_mpi> ${MPIEXEC_POSTFLAGS}
+            part --compare zgrad_quadratic.ref --tol 1e-12
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_compare_quadratic PROPERTIES
+    FIXTURES_REQUIRED "parts;zgradrefquad")
+
+  # The same references written and read by ume_mpi as a singleton, so that
+  # they need no launcher.  Under quadratic the two kernels have to agree, and
+  # a comparison with no --field has to take the field from the reference: a
+  # spike run would not match it.
+  set(_field_check -DPROGRAM=$<TARGET_FILE:ume_mpi> ${_exit_status_check})
+  add_test(NAME partition_field_reference_quadratic
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--field$<SEMICOLON>quadratic$<SEMICOLON>--dump-grad$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=Wrote the reference gradients to \"zgrad_quadratic_1\\.ref\""
+      "-DREJECT=[pz]grad != [pz]grad_invert"
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_field_reference_spike
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--dump-grad$<SEMICOLON>zgrad_spike_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=Wrote the reference gradients to \"zgrad_spike_1\\.ref\""
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_field_reference_quadratic
+    partition_field_reference_spike PROPERTIES
+    FIXTURES_REQUIRED refpart FIXTURES_SETUP fieldrefs)
+  # The default writes version 1, which a ume_mpi from before --field reads;
+  # the quadratic header is the control.
+  add_test(NAME partition_field_spike_writes_version_1
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=${CMAKE_COMMAND}
+      "-DARGS=-E$<SEMICOLON>cat$<SEMICOLON>zgrad_spike_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=^ume_grad 1[\r\n]+spike [0-9]+[\r\n]+zones [0-9]+[\r\n]"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_field_quadratic_writes_version_2
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=${CMAKE_COMMAND}
+      "-DARGS=-E$<SEMICOLON>cat$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=^ume_grad 2[\r\n]+field quadratic[\r\n]+spike -1[\r\n]+zones [0-9]+[\r\n]"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_field_spike_writes_version_1
+    partition_field_quadratic_writes_version_2 PROPERTIES
+    FIXTURES_REQUIRED fieldrefs)
+  add_test(NAME partition_field_compare_quadratic
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=zones compared, worst error [^\r\n]* of "
+      "-DREJECT=off by |holds the reference's zone"
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  # A version 1 reference, which names no field, means spike.
+  add_test(NAME partition_field_compare_spike
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>zgrad_spike_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=holds the reference's zone .*zones compared, worst error [^\r\n]* of "
+      "-DREJECT=off by "
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  # A --field that agrees with the reference is the control for the two
+  # contradictions.
+  add_test(NAME partition_field_agrees
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--field$<SEMICOLON>quadratic$<SEMICOLON>--compare$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=zones compared, worst error [^\r\n]* of "
+      "-DREJECT=off by "
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_field_contradicts_quadratic
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--field$<SEMICOLON>spike$<SEMICOLON>--compare$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=1
+      "-DEXPECT=--field spike contradicts \"zgrad_quadratic_1\\.ref\", which is a quadratic reference.*Usage: ume_mpi"
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_field_contradicts_spike
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--field$<SEMICOLON>quadratic$<SEMICOLON>--compare$<SEMICOLON>zgrad_spike_1.ref"
+      -DSTATUS=1
+      "-DEXPECT=--field quadratic contradicts \"zgrad_spike_1\\.ref\", which is a spike reference.*Usage: ume_mpi"
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_field_compare_quadratic
+    partition_field_compare_spike partition_field_agrees
+    partition_field_contradicts_quadratic partition_field_contradicts_spike
+    PROPERTIES FIXTURES_REQUIRED "refpart;fieldrefs")
+
+  # Malformed version 2 headers.  Every rank reads the reference, so one that
+  # cannot takes the job down.
+  set(_bad_ref_dir ${CMAKE_CURRENT_BINARY_DIR}/bad_references)
+  file(MAKE_DIRECTORY ${_bad_ref_dir})
+  file(WRITE ${_bad_ref_dir}/version3.ref "ume_grad 3\n")
+  file(WRITE ${_bad_ref_dir}/no-field.ref "ume_grad 2\nspike -1\nzones 0\n")
+  file(WRITE ${_bad_ref_dir}/cubic.ref
+    "ume_grad 2\nfield cubic\nspike -1\nzones 0\n")
+  file(WRITE ${_bad_ref_dir}/quadratic-spike.ref
+    "ume_grad 2\nfield quadratic\nspike 3\nzones 0\n")
+  foreach(_bad IN ITEMS
+      "version3|is not a version 1 or 2 gradient reference"
+      "no-field|has no field line after its version"
+      "cubic|names an unknown field \"cubic\""
+      "quadratic-spike|is a quadratic reference, which spikes no zone, but its spike line names zone 3")
+    string(REPLACE "|" ";" _bad "${_bad}")
+    list(GET _bad 0 _name)
+    list(GET _bad 1 _why)
+    add_test(NAME partition_field_bad_reference_${_name}
+      COMMAND ${CMAKE_COMMAND}
+        "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>${_bad_ref_dir}/${_name}.ref"
+        -DSTATUS=failure
+        "-DEXPECT=${_name}\\.ref\" ${_why}.*Transport::abort: this rank could not read the reference"
+        ${_field_check}
+      WORKING_DIRECTORY ${PARTITION_WORKDIR})
+    set_tests_properties(partition_field_bad_reference_${_name} PROPERTIES
+      FIXTURES_REQUIRED refpart)
+  endforeach()
 
   # A NaN gradient has to fail the comparison (`err > allowed` is false for a
   # NaN).  One point of the reference partition is moved to NaN;

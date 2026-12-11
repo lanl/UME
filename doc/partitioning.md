@@ -553,8 +553,44 @@ and still wrong.
    N ∈ {1,2,3,5}.
 5. `mpiexec -n N ume_mpi --compare` makes the same comparison under MPI.
    `mpiexec -n 1 ume_mpi --dump-grad ref` writes the reference; `--compare ref`
-   reads back which zone that run spiked so both runs perturb the same one, and
-   the `.gid` side-cars line the answers up zone for zone.
+   reads back which field that run differentiated, and which zone it spiked,
+   so both runs differentiate the same field, and the `.gid` side-cars line
+   the answers up zone for zone.
+
+`ume_mpi --field` chooses the field.  The default, `spike`, is zero but in
+one interior zone of each rank, so its gradients are zero outside that zone's
+stencil: an exchange that went wrong away from the spike leaves the comparison
+green.  `quadratic` is `x² + 2y² + 3z² + 5xy + 7yz + 11zx` of each zone's
+center, nonzero everywhere, and its gradient is different at every zone of a
+brick, so every rank boundary carries a nonzero exchange that the comparison
+checks.  It uses only `+` and `*`, and on a `gen_brick` mesh with the default
+origin and spacing every real zone's center and value are exact, so they do
+not depend on the rank count or on the order of any sum.  A boundary zone on a
+triangular face has its center in thirds, but no gradient reads its value.
+
+The reference is text.  Version 1, which `--field spike` writes:
+
+```
+ume_grad 1
+spike <serial index of the spiked zone>
+zones <count>
+<serial index> <gradient x> <y> <z>     one line per real zone
+```
+
+Version 2, which `--field quadratic` writes, adds a line naming the field after
+the version, and its `spike` line is `-1`, since it spikes no zone:
+
+```
+ume_grad 2
+field quadratic
+spike -1
+zones <count>
+...
+```
+
+A version 2 reference may also say `field spike`, with the spiked zone's
+index; it reads as version 1, and nothing writes one.  `--compare` takes the
+field from the reference; a `--field` that contradicts it is a usage error.
 
 All five layers check meshes that this project generated, so those meshes agree
 with this project's conventions by construction.  The checkers themselves are

@@ -139,6 +139,14 @@ Where there is expected to be a set of files named as if generated
 with `sprintf(filename, '%s.%05d.ume', prefix, rank)` for 0 <= rank <
 n. 
 
+`ume_mpi --field spike|quadratic` chooses the zone field the gradients
+are taken of. The default, `spike`, is zero but in one zone of each
+rank; `quadratic`, a second-degree polynomial of the zone's center, is
+nonzero everywhere, so that a comparison against a serial run checks
+every zone and every exchange between ranks. `--dump-grad`,
+`--compare` and `--tol` write and check such a serial reference; see
+`ume_mpi --help` and `doc/partitioning.md`.
+
 There will also be two utility executables: `txt2bin` and `scale_mesh`.
 The `txt2bin` utility takes in an `.umetxt` file and converts it to
 a binary representation that is ingestible by Ume.
