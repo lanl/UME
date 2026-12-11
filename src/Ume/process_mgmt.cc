@@ -155,9 +155,13 @@ void initialize(int &argc, char *argv[]) {
      parser, which skips the finalize() at the end of main.  Kokkos then tears
      its backend down during static destruction, which the CUDA backend reports
      as a cudaErrorCudartUnloading abort -- turning a clean "bad input" exit
-     into a crash.  Registering finalize() here, after Kokkos::initialize has
-     constructed its own statics, means exit() runs it first.  finalize() is
-     idempotent, so the normal path that calls it explicitly is unaffected. */
+     into a crash.  exit() runs atexit handlers and static destructors in the
+     reverse order of registration and construction, so registering finalize()
+     after Kokkos::initialize and the first GetMemPool() have constructed their
+     statics means exit() runs it while both still exist; finalize() finalizes
+     the pool.  finalize() is idempotent, so the normal path that calls it
+     explicitly is unaffected. */
+  GetMemPool();
   static bool at_exit_registered = false;
   if (!at_exit_registered) {
     at_exit_registered = true;
