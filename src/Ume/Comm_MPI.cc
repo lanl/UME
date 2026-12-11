@@ -112,8 +112,19 @@ void MPI::exchange(
     Buffers<DS_Types::DBLV_T> const &sends, Buffers<DS_Types::DBLV_T> &recvs) {
   exchange_impl(*this, sends, recvs);
 }
+void MPI::exchange(
+    Buffers<DS_Types::DBLA_T> const &sends, Buffers<DS_Types::DBLA_T> &recvs) {
+  /* The buffers are host std::vectors of base_type whatever the field type is,
+     so this needs no special handling for a view-backed field. */
+  exchange_impl(*this, sends, recvs);
+}
 void MPI::exchange(Buffers<DS_Types::VEC3V_T> const &sends,
     Buffers<DS_Types::VEC3V_T> &recvs) {
+  exchange_impl(*this, sends, recvs);
+}
+void MPI::exchange(Buffers<DS_Types::VEC3A_T> const &sends,
+    Buffers<DS_Types::VEC3A_T> &recvs) {
+  /* As for DBLA_T: the buffers are host std::vectors of base_type. */
   exchange_impl(*this, sends, recvs);
 }
 

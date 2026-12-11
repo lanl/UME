@@ -30,7 +30,7 @@ class Transport {
 public:
   /*! @name Exchanges
 
-      Each transport implements all three; there are no default bodies, so a
+      Each transport implements all of these; there are no default bodies, so a
       transport cannot leave one field type out and have a gather, scatter or
       gathscat of that type unpack untouched receive buffers over the field.
    */
@@ -41,9 +41,15 @@ public:
   //! Exchange double precision field elements
   virtual void exchange(Buffers<DS_Types::DBLV_T> const &sends,
       Buffers<DS_Types::DBLV_T> &recvs) = 0;
+  //! Exchange double precision field elements held in a Rank-1 array
+  virtual void exchange(Buffers<DS_Types::DBLA_T> const &sends,
+      Buffers<DS_Types::DBLA_T> &recvs) = 0;
   //! Exchange VEC3 field elements
   virtual void exchange(Buffers<DS_Types::VEC3V_T> const &sends,
       Buffers<DS_Types::VEC3V_T> &recvs) = 0;
+  //! Exchange VEC3 field elements held in a Rank-1 array
+  virtual void exchange(Buffers<DS_Types::VEC3A_T> const &sends,
+      Buffers<DS_Types::VEC3A_T> &recvs) = 0;
   ///@}
 
   //! Whether `exchange` moves data between partitions
@@ -78,8 +84,12 @@ public:
       Buffers<DS_Types::INTV_T> & /*recvs*/) override {}
   void exchange(Buffers<DS_Types::DBLV_T> const & /*sends*/,
       Buffers<DS_Types::DBLV_T> & /*recvs*/) override {}
+  void exchange(Buffers<DS_Types::DBLA_T> const & /*sends*/,
+      Buffers<DS_Types::DBLA_T> & /*recvs*/) override {}
   void exchange(Buffers<DS_Types::VEC3V_T> const & /*sends*/,
       Buffers<DS_Types::VEC3V_T> & /*recvs*/) override {}
+  void exchange(Buffers<DS_Types::VEC3A_T> const & /*sends*/,
+      Buffers<DS_Types::VEC3A_T> & /*recvs*/) override {}
   bool does_exchanges() const override { return false; }
   int stop() override { return -1; }
 };

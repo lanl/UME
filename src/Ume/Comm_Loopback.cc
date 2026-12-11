@@ -30,7 +30,7 @@ namespace {
 //! Which `exchange` overload a rank posted
 /*! The ranks must agree; the tag turns a disagreement into a complaint instead
     of a `Buffers<double>` read as a `Buffers<int>`. */
-enum Buffer_Tag { TAG_INT, TAG_DBL, TAG_VEC3 };
+enum Buffer_Tag { TAG_INT, TAG_DBL, TAG_DBLA, TAG_VEC3, TAG_VEC3A };
 
 char const *tag_name(int const tag) {
   switch (tag) {
@@ -38,8 +38,12 @@ char const *tag_name(int const tag) {
     return "int";
   case TAG_DBL:
     return "double";
+  case TAG_DBLA:
+    return "double array";
   case TAG_VEC3:
     return "Vec3";
+  case TAG_VEC3A:
+    return "Vec3 array";
   default:
     return "unknown";
   }
@@ -176,8 +180,14 @@ void Loopback::Group::State::finish_round() {
       case TAG_DBL:
         deliver<DS_Types::DBLV_T>(r);
         break;
+      case TAG_DBLA:
+        deliver<DS_Types::DBLA_T>(r);
+        break;
       case TAG_VEC3:
         deliver<DS_Types::VEC3V_T>(r);
+        break;
+      case TAG_VEC3A:
+        deliver<DS_Types::VEC3A_T>(r);
         break;
       default:
         break;
@@ -225,9 +235,19 @@ void Loopback::exchange(
   rendezvous(TAG_DBL, &sends, &recvs);
 }
 
+void Loopback::exchange(
+    Buffers<DS_Types::DBLA_T> const &sends, Buffers<DS_Types::DBLA_T> &recvs) {
+  rendezvous(TAG_DBLA, &sends, &recvs);
+}
+
 void Loopback::exchange(Buffers<DS_Types::VEC3V_T> const &sends,
     Buffers<DS_Types::VEC3V_T> &recvs) {
   rendezvous(TAG_VEC3, &sends, &recvs);
+}
+
+void Loopback::exchange(Buffers<DS_Types::VEC3A_T> const &sends,
+    Buffers<DS_Types::VEC3A_T> &recvs) {
+  rendezvous(TAG_VEC3A, &sends, &recvs);
 }
 
 void Loopback::abort(char const *const message) {

@@ -22,6 +22,7 @@
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 using namespace Ume;
@@ -33,6 +34,22 @@ namespace {
 Neighbors two_remotes() { return Neighbors{{1, {0, 2, 4}}, {3, {1, 5}}}; }
 
 } // namespace
+
+/* Outside the anonymous namespace: nvcc places limits on the functions an
+   extended (device) lambda may be defined in. */
+namespace comm_buffers_test {
+
+//! The sum of a double array field's elements, computed by a device kernel
+double device_sum(DS_Types::DBLA_T const &field) {
+  auto const d = Ume::device_read(field);
+  double sum = 0.0;
+  Kokkos::parallel_reduce(
+      "device_sum", Kokkos::RangePolicy<DevExecSpace>(0, d.extent(0)),
+      KOKKOS_LAMBDA(int const i, double &s) { s += d(i); }, sum);
+  return sum;
+}
+
+} // namespace comm_buffers_test
 
 TEMPLATE_TEST_CASE("comm buffers: pack then unpack is the identity", "[comm]",
     DS_Types::INTV_T, DS_Types::DBLV_T, DS_Types::VEC3V_T) {
@@ -62,6 +79,167 @@ TEMPLATE_TEST_CASE("comm buffers: pack then unpack is the identity", "[comm]",
     CHECK(field[i] == original[i]);
 }
 
+/*! The same round-trip for a view-backed field. This is a separate case rather
+    than another type in the template above, because that body relies on
+    std::vector semantics that a Kokkos view does not share: `Field const
+    original = field` would copy the allocation handle rather than the
+    contents, so every comparison against `original` would read the scribbled
+    field and pass no matter what pack/unpack did. */
+TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
+    "[comm][DBLA_T]") {
+  using Field = DS_Types::DBLA_T;
+  Field field("field", 8);
+  Field original("original", 8);
+  for (Field *f : {&field, &original}) {
+    auto const h = Ume::host_overwrite(*f);
+    for (std::size_t i = 0; i < h.extent(0); ++i)
+      h(i) = static_cast<double>(i + 1);
+  }
+  REQUIRE(Ume::array_equal(field, original));
+
+  Buffers<Field> bufs{two_remotes()};
+  REQUIRE(bufs.num_entries() == 5);
+  bufs.pack(field);
+
+  /* Scribble over the field so the unpack has to put the values back rather
+     than merely leave them alone. On the device side, so that the unpack, which
+     runs on the host side, has to sync from it first. */
+  Kokkos::deep_copy(Ume::device_overwrite(field), 0.0);
+  // Positive control: the scribble must flip the comparison checked below.
+  REQUIRE_FALSE(Ume::array_equal(field, original));
+
+  bufs.unpack(field, Op::OVERWRITE);
+
+  /* Only the exchanged entities come back; the rest stay zero. */
+  auto const h_field = Ume::host_read(field);
+  auto const h_original = Ume::host_read(original);
+  for (std::size_t i : {0u, 2u, 4u, 1u, 5u})
+    CHECK(h_field(i) == h_original(i));
+  for (std::size_t i : {3u, 6u, 7u})
+    CHECK(h_field(i) == 0.0);
+
+  /* And a kernel sees what the unpack wrote: unpack() has to mark the host
+     side modified, or the device side keeps the scribble. */
+  CHECK(comm_buffers_test::device_sum(field) == 1.0 + 3.0 + 5.0 + 2.0 + 6.0);
+}
+
+namespace {
+
+/*! An array field of `n` elements, element i built from the base value
+    `value(i)`, written on the host side. */
+template <class Field, class Value>
+Field filled(std::size_t const n, Value const value) {
+  using Elem = typename Field::non_const_value_type;
+  using Base = typename DS_Type_Info<Field>::base_type;
+  Field field("field", n);
+  auto const h = Ume::host_overwrite(field);
+  for (std::size_t i = 0; i < n; ++i)
+    h(i) = Elem(static_cast<Base>(value(i)));
+  return field;
+}
+
+/* Remotes that share entities: 2 is sent by all three and 4 by two, so an
+   unpack has to combine them, in remote order. */
+Neighbors overlapping_remotes() {
+  return Neighbors{{1, {0, 2, 4}}, {3, {2, 5}}, {5, {4, 2, 7}}};
+}
+
+} // namespace
+
+TEMPLATE_TEST_CASE("comm buffers: device and host packing fill the same "
+                   "buffer",
+    "[comm][sync]", DS_Types::DBLA_T, DS_Types::VEC3A_T) {
+  using Field = TestType;
+  Field const field =
+      filled<Field>(8, [](std::size_t i) { return 1.5 * (i + 1); });
+  Buffers<Field> on_host{overlapping_remotes()};
+  Buffers<Field> on_device{overlapping_remotes()};
+  on_host.pack_host(field);
+  on_device.pack_device(field);
+  REQUIRE(on_host.buf == on_device.buf);
+}
+
+TEMPLATE_TEST_CASE("comm buffers: device and host unpacking agree for every "
+                   "op",
+    "[comm][sync]", DS_Types::DBLA_T, DS_Types::VEC3A_T) {
+  using Field = TestType;
+  using Base = typename DS_Type_Info<Field>::base_type;
+  auto const original = [](std::size_t i) { return 2.0 * (i + 1); };
+  Buffers<Field> bufs{overlapping_remotes()};
+  /* Buffer values on both sides of the field's, so that MAX and MIN keep
+     some of each, and that are not exact in binary, so that SUM's order of
+     combination shows in the last bit. */
+  for (std::size_t j = 0; j < bufs.buf.size(); ++j)
+    bufs.buf[j] = static_cast<Base>(0.1 * (j % 2 == 0 ? 37 + j : 3 + j));
+
+  for (Op const op : {Op::OVERWRITE, Op::MAX, Op::MIN, Op::SUM}) {
+    CAPTURE(static_cast<int>(op));
+    Field on_host = filled<Field>(8, original);
+    Field on_device = filled<Field>(8, original);
+    bufs.unpack_host(on_host, op);
+    bufs.unpack_device(on_device, op);
+    REQUIRE(Ume::array_equal(on_host, on_device));
+    // Positive control: the unpack changed something.
+    REQUIRE_FALSE(Ume::array_equal(on_host, filled<Field>(8, original)));
+  }
+}
+
+TEMPLATE_TEST_CASE("comm buffers: pack and unpack run where the field is "
+                   "newest",
+    "[comm][sync]", DS_Types::DBLA_T, DS_Types::VEC3A_T) {
+  using Field = TestType;
+  if constexpr (Field::impl_dualview_is_single_device) {
+    SKIP("host and device sides are one allocation, so there is no newest");
+  } else {
+    Buffers<Field> bufs{overlapping_remotes()};
+    Field field = filled<Field>(8, [](std::size_t i) { return 1.0 + i; });
+
+    /* Device side newest: neither call may bring the host side up to date. */
+    (void)Ume::device_write(field);
+    bufs.pack(field);
+    CHECK(field.need_sync_host());
+    bufs.unpack(field, Op::SUM);
+    CHECK(field.need_sync_host());
+
+    /* Host side newest: the unpack marks the host side. */
+    (void)Ume::host_write(field);
+    bufs.pack(field);
+    bufs.unpack(field, Op::SUM);
+    CHECK(field.need_sync_device());
+  }
+}
+
+TEST_CASE("comm buffers: a cached device map is uploaded once and follows "
+          "invalidate",
+    "[comm][sync]") {
+  using Field = DS_Types::DBLA_T;
+  Field const field = filled<Field>(8, [](std::size_t i) { return 1.0 + i; });
+  Neighbors const a{{1, {0, 2, 4}}, {3, {1, 5}}};
+  Neighbors const b{{1, {7, 6, 5}}, {3, {4, 3}}}; // the same lengths
+  Ume::DeviceMirror<size_t> cache;
+
+  Buffers<Field> first{a, &cache};
+  first.pack_device(field);
+  Buffers<Field> reference_a{a};
+  reference_a.pack_host(field);
+  REQUIRE(first.buf == reference_a.buf);
+  auto const uploaded = cache.view(first.b2e_m);
+
+  /* Another exchange over the same neighbors reuses the upload. */
+  Buffers<Field> again{a, &cache};
+  again.pack_device(field);
+  REQUIRE(again.buf == reference_a.buf);
+  REQUIRE(cache.view(again.b2e_m).data() == uploaded.data());
+
+  /* New neighbor lists of the same lengths, announced by invalidate(). */
+  cache.invalidate();
+  Buffers<Field> second{b, &cache};
+  second.pack_device(field);
+  Buffers<Field> reference_b{b};
+  reference_b.pack_host(field);
+  REQUIRE(second.buf == reference_b.buf);
+}
+
 TEST_CASE(
     "comm buffers: every component of a Vec3 gets its own slot", "[comm]") {
   /* `pack` has to advance the buffer cursor by the whole element.  When it did
@@ -84,30 +262,55 @@ TEST_CASE(
 #ifdef HAVE_MPI
 namespace {
 
+/*! A field of 8 elements, numbered 1..8, and a zeroed one of the same size.
+    The array field types need a label and are filled through their host
+    side, so they cannot share the std::vector spelling. */
+template <class Field> std::pair<Field, Field> numbered_and_zeroed() {
+  using Elem = typename Field::value_type;
+  using Base = typename DS_Type_Info<Field>::base_type;
+  constexpr std::size_t n = 8;
+
+  if constexpr (Ume::Rank1DualView<Field>) {
+    Field field("field", n);
+    auto const h = Ume::host_overwrite(field);
+    for (std::size_t i = 0; i < n; ++i)
+      h(i) = Elem(static_cast<Base>(i + 1));
+    return {field, Field("received", n)};
+  } else {
+    Field field(n);
+    for (std::size_t i = 0; i < n; ++i)
+      field[i] = Elem(static_cast<Base>(i + 1));
+    return {field, Field(n, Elem(0))};
+  }
+}
+
+//! Read element `e` of a field of any Datastore type, on the host
+template <class Field>
+auto element(Field const &field, int const e) -> typename Field::value_type {
+  if constexpr (Ume::Rank1DualView<Field>)
+    return Ume::host_read(field)(e);
+  else
+    return field[e];
+}
+
 //! Exchange `neighs` with this rank and check the receives match the sends
 template <class Field>
 void check_exchange_with_self(Comm::MPI &comm, Neighbors const &neighs) {
-  using Elem = typename Field::value_type;
-
-  Field field(8);
-  for (std::size_t i = 0; i < field.size(); ++i)
-    field[i] =
-        Elem(static_cast<typename DS_Type_Info<Field>::base_type>(i + 1));
+  auto [field, received] = numbered_and_zeroed<Field>();
 
   Buffers<Field> sends{neighs};
   Buffers<Field> recvs{neighs};
   sends.pack(field);
   comm.exchange(sends, recvs);
 
-  Field received(field.size(), Elem(0));
   for (auto const &n : neighs)
     for (int const e : n.elements)
       // Positive control: only the unpack can make these equal.
-      CHECK_FALSE(received[e] == field[e]);
+      CHECK_FALSE(element(received, e) == element(field, e));
   recvs.unpack(received, Op::OVERWRITE);
   for (auto const &n : neighs)
     for (int const e : n.elements)
-      CHECK(received[e] == field[e]);
+      CHECK(element(received, e) == element(field, e));
 }
 
 } // namespace
@@ -129,7 +332,9 @@ TEST_CASE("comm MPI: exchange with empty remotes and map virtual ranks",
       {Neighbors{{me, {1, 3}}, {me, {}}}, Neighbors{{me, {}}}}) {
     check_exchange_with_self<DS_Types::INTV_T>(comm, neighs);
     check_exchange_with_self<DS_Types::DBLV_T>(comm, neighs);
+    check_exchange_with_self<DS_Types::DBLA_T>(comm, neighs);
     check_exchange_with_self<DS_Types::VEC3V_T>(comm, neighs);
+    check_exchange_with_self<DS_Types::VEC3A_T>(comm, neighs);
   }
 
   /* Every rank contributes one int to the virtual-to-real map.  On one rank
