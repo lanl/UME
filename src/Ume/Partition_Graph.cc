@@ -16,6 +16,7 @@
 #include "Ume/Partition_Graph.hh"
 #include "Ume/CSR.hh"
 #include "Ume/VecN.hh"
+#include "Ume/index_map.hh"
 #include <algorithm>
 #include <cmath>
 #include <tuple>
@@ -70,9 +71,9 @@ std::pair<std::vector<int>, std::vector<int>> compact_real_zones(
 std::vector<int> face_point_counts(SOA_Idx::Mesh const &mesh) {
   int const sll = mesh.sides.size(), fll = mesh.faces.size();
   auto const &smask = mesh.sides.mask;
-  auto const &s2f = mesh.ds->caccess_intv("m:s>f");
-  auto const &s2p1 = mesh.ds->caccess_intv("m:s>p1");
-  auto const &s2p2 = mesh.ds->caccess_intv("m:s>p2");
+  auto const s2f = host_index_map(*mesh.ds, "m:s>f");
+  auto const s2p1 = host_index_map(*mesh.ds, "m:s>p1");
+  auto const s2p2 = host_index_map(*mesh.ds, "m:s>p2");
 
   std::vector<std::pair<int, int>> fp;
   fp.reserve(static_cast<std::size_t>(2 * sll));
@@ -102,7 +103,7 @@ std::vector<int> face_point_counts(SOA_Idx::Mesh const &mesh) {
 std::vector<double> face_areas(SOA_Idx::Mesh const &mesh) {
   int const sll = mesh.sides.size(), fll = mesh.faces.size();
   auto const &smask = mesh.sides.mask;
-  auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+  auto const s2f = host_index_map(*mesh.ds, "m:s>f");
   auto const &surz = mesh.ds->caccess_vec3v("side_surz");
 
   std::vector<double> area(static_cast<std::size_t>(fll), 0.0);
@@ -149,8 +150,8 @@ Zone_Graph build_zone_graph(SOA_Idx::Mesh const &mesh, Options const &opt) {
   int const zll = mesh.zones.size(), fll = mesh.faces.size();
   auto const &zmask = mesh.zones.mask;
   auto const &fmask = mesh.faces.mask;
-  auto const &f2z1 = mesh.ds->caccess_intv("m:f>z1");
-  auto const &f2z2 = mesh.ds->caccess_intv("m:f>z2");
+  auto const f2z1 = host_index_map(*mesh.ds, "m:f>z1");
+  auto const f2z2 = host_index_map(*mesh.ds, "m:f>z2");
 
   Zone_Graph g;
   std::tie(g.v2z, g.z2v) = compact_real_zones(mesh);

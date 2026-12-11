@@ -46,6 +46,7 @@ set(UME_INCLUDE_FILES
   device_mirror.hh
   face_area.hh
   gradient.hh
+  index_map.hh
   mesh_audit.hh
   partition_check.hh
   renumbering.hh
@@ -89,6 +90,7 @@ add_library(Ume
   SOA_Idx_Iotas.cc
   face_area.cc
   gradient.cc
+  index_map.cc
   mesh_audit.cc
   partition_check.cc
   renumbering.cc

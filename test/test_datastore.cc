@@ -10,10 +10,15 @@
 */
 
 #include "Ume/Datastore.hh"
+#include "Ume/index_map.hh"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <iostream>
 #include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 using dsptr = Ume::Datastore::dsptr;
@@ -154,4 +159,114 @@ TEST_CASE("DS lookup falls back to the parent chain", "[Datastore]") {
   CHECK(&grandchild->access_int("shared") == in_child);
   CHECK(&grandchild->caccess_int("shared") == in_child);
   CHECK(&root->caccess_int("shared") == in_root);
+}
+
+namespace {
+
+using Catch::Matchers::ContainsSubstring;
+using Types = Ume::Datastore::Types;
+
+std::vector<int> contents(std::span<int const> const s) {
+  return {s.begin(), s.end()};
+}
+
+//! A root datastore holding an empty int map "v" as INTV_T and "a" as INTA_T
+dsptr two_int_maps() {
+  dsptr root = Ume::Datastore::create_root();
+  REQUIRE(root->insert("v", std::make_unique<Ume::DS_Entry>(Types::INTV)));
+  REQUIRE(root->insert("a", std::make_unique<Ume::DS_Entry>(Types::INTA)));
+  return root;
+}
+
+} // namespace
+
+/* The same calls read and replace an int map whether the Datastore stores it
+   as a std::vector or as a DualView, and the map takes the assigned length. */
+TEST_CASE("index map: read and assign both storage types", "[Datastore]") {
+  dsptr root = two_int_maps();
+  std::vector<int> const first{3, 1, 4, 1, 5, 9};
+  std::vector<int> const second{2, 7};
+
+  for (char const *const name : {"v", "a"}) {
+    CAPTURE(name);
+    Ume::assign_index_map(*root, name, first);
+    CHECK(contents(Ume::host_index_map(*root, name)) == first);
+
+    /* Positive control: a second assignment of other values, and another
+       length, is what the next read sees. */
+    Ume::assign_index_map(*root, name, second);
+    CHECK(contents(Ume::host_index_map(*root, name)) == second);
+    CHECK(contents(Ume::host_index_map(*root, name)) != first);
+  }
+
+  /* The stored fields themselves hold what was assigned. */
+  CHECK(root->caccess_intv("v") == second);
+  auto const h = Ume::host_read(root->caccess_inta("a"));
+  CHECK(std::vector<int>(h.data(), h.data() + h.extent(0)) == second);
+
+  /* For a vector the span is the stored vector, not a copy. */
+  CHECK(
+      Ume::host_index_map(*root, "v").data() == root->caccess_intv("v").data());
+
+  /* A child datastore finds both maps in its parent, as the accessors do. */
+  Ume::Datastore *const child =
+      Ume::Datastore::create_child(root.get(), "child");
+  CHECK(contents(Ume::host_index_map(*child, "v")) == second);
+  CHECK(contents(Ume::host_index_map(*child, "a")) == second);
+}
+
+TEST_CASE("index map: an empty map, both storage types", "[Datastore]") {
+  dsptr root = two_int_maps();
+  for (char const *const name : {"v", "a"}) {
+    CAPTURE(name);
+    CHECK(Ume::host_index_map(*root, name).empty());
+
+    /* Positive control: a non-empty assignment is seen, and an empty one
+       empties the map again. */
+    Ume::assign_index_map(*root, name, std::vector<int>{6});
+    CHECK(contents(Ume::host_index_map(*root, name)) == std::vector<int>{6});
+    Ume::assign_index_map(*root, name, std::span<int const>{});
+    CHECK(Ume::host_index_map(*root, name).empty());
+  }
+  CHECK(root->caccess_intv("v").empty());
+  CHECK(root->caccess_inta("a").extent(0) == 0);
+}
+
+/* A name that is absent, or that holds something other than an int map, is a
+   std::logic_error naming the map, not std::bad_variant_access. */
+TEST_CASE("index map: not an int map", "[Datastore]") {
+  dsptr root = two_int_maps();
+  REQUIRE(root->insert("d", std::make_unique<Ume::DS_Entry>(Types::DBLV)));
+  REQUIRE(root->insert("i", std::make_unique<Ume::DS_Entry>(Types::INT)));
+  std::vector<int> const values{1, 2};
+
+  for (char const *const name : {"d", "i", "missing"}) {
+    CAPTURE(name);
+    auto const named = ContainsSubstring(std::string{'"'} + name + '"');
+    CHECK_THROWS_AS(Ume::host_index_map(*root, name), std::logic_error);
+    CHECK_THROWS_WITH(Ume::host_index_map(*root, name), named);
+    CHECK_THROWS_AS(
+        Ume::assign_index_map(*root, name, values), std::logic_error);
+    CHECK_THROWS_WITH(Ume::assign_index_map(*root, name, values), named);
+  }
+
+  /* Positive control: the same calls on the two int maps do not throw. */
+  for (char const *const name : {"v", "a"}) {
+    CAPTURE(name);
+    CHECK_NOTHROW(Ume::assign_index_map(*root, name, values));
+    CHECK_NOTHROW((void)Ume::host_index_map(*root, name));
+  }
+}
+
+/* Datastore::holds answers for an entry in a parent, and is false, not an
+   abort, for a missing name or another type. */
+TEST_CASE("DS holds", "[Datastore]") {
+  dsptr root = two_int_maps();
+  Ume::Datastore *const child =
+      Ume::Datastore::create_child(root.get(), "child");
+  CHECK(child->holds<Ume::DS_Types::INTV_T>("v"));
+  CHECK(child->holds<Ume::DS_Types::INTA_T>("a"));
+  CHECK_FALSE(child->holds<Ume::DS_Types::INTA_T>("v"));
+  CHECK_FALSE(child->holds<Ume::DS_Types::INTV_T>("a"));
+  CHECK_FALSE(child->holds<Ume::DS_Types::INTV_T>("missing"));
 }

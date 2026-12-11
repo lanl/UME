@@ -145,6 +145,14 @@ public:
 
 #undef MAKE_ACCESS
 
+  //! True if `name` names an entry, here or in a parent, that holds a `T`
+  /*! Unlike the accessors, a missing name is an answer, not an abort, and the
+      entry is not initialized. */
+  template <typename T> [[nodiscard]] bool holds(char const *const name) const {
+    DS_Entry const *const ptr = cfind(name);
+    return ptr != nullptr && std::holds_alternative<T>(ptr->data_);
+  }
+
   //! Recursively delete this tree and its children.
   ~Datastore();
 

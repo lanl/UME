@@ -15,6 +15,7 @@
 
 #include "Ume/Brick_Mesh.hh"
 #include "Ume/Comm_Transport.hh"
+#include "Ume/index_map.hh"
 #include "Ume/mesh_audit.hh"
 #include "Ume/random.hh"
 #include <algorithm>
@@ -458,35 +459,35 @@ void Builder::fill(Mesh &mesh) const {
   mesh.edges.resize(n(emask_), n(emask_), 0);
   mesh.edges.mask = emask_;
   internal(mesh.edges);
-  mesh.ds->access_intv("m:e>p1") = ep1_;
-  mesh.ds->access_intv("m:e>p2") = ep2_;
+  assign_index_map(*mesh.ds, "m:e>p1", ep1_);
+  assign_index_map(*mesh.ds, "m:e>p2", ep2_);
 
   mesh.faces.resize(n(fmask_), n(fmask_), 0);
   mesh.faces.mask = fmask_;
   internal(mesh.faces);
-  mesh.ds->access_intv("m:f>z1") = fz1_;
-  mesh.ds->access_intv("m:f>z2") = fz2_;
+  assign_index_map(*mesh.ds, "m:f>z1", fz1_);
+  assign_index_map(*mesh.ds, "m:f>z2", fz2_);
 
   mesh.sides.resize(n(smask_), n(smask_), 0);
   mesh.sides.mask = smask_;
   internal(mesh.sides);
-  mesh.ds->access_intv("m:s>z") = sz_;
-  mesh.ds->access_intv("m:s>p1") = sp1_;
-  mesh.ds->access_intv("m:s>p2") = sp2_;
-  mesh.ds->access_intv("m:s>e") = se_;
-  mesh.ds->access_intv("m:s>f") = sf_;
-  mesh.ds->access_intv("m:s>c1") = sc1_;
-  mesh.ds->access_intv("m:s>c2") = sc2_;
-  mesh.ds->access_intv("m:s>s2") = ss2_;
-  mesh.ds->access_intv("m:s>s3") = ss3_;
-  mesh.ds->access_intv("m:s>s4") = ss4_;
-  mesh.ds->access_intv("m:s>s5") = ss5_;
+  assign_index_map(*mesh.ds, "m:s>z", sz_);
+  assign_index_map(*mesh.ds, "m:s>p1", sp1_);
+  assign_index_map(*mesh.ds, "m:s>p2", sp2_);
+  assign_index_map(*mesh.ds, "m:s>e", se_);
+  assign_index_map(*mesh.ds, "m:s>f", sf_);
+  assign_index_map(*mesh.ds, "m:s>c1", sc1_);
+  assign_index_map(*mesh.ds, "m:s>c2", sc2_);
+  assign_index_map(*mesh.ds, "m:s>s2", ss2_);
+  assign_index_map(*mesh.ds, "m:s>s3", ss3_);
+  assign_index_map(*mesh.ds, "m:s>s4", ss4_);
+  assign_index_map(*mesh.ds, "m:s>s5", ss5_);
 
   mesh.corners.resize(n(cmask_), n(cmask_), 0);
   mesh.corners.mask = cmask_;
   internal(mesh.corners);
-  mesh.ds->access_intv("m:c>p") = cp_;
-  mesh.ds->access_intv("m:c>z") = cz_;
+  assign_index_map(*mesh.ds, "m:c>p", cp_);
+  assign_index_map(*mesh.ds, "m:c>z", cz_);
 
   mesh.zones.resize(n(zmask_), n(zmask_), 0);
   mesh.zones.mask = zmask_;

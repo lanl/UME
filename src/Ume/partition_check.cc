@@ -16,6 +16,7 @@
 #include "Ume/partition_check.hh"
 #include "Ume/CSR.hh"
 #include "Ume/Decompose.hh"
+#include "Ume/index_map.hh"
 #include "Ume/mesh_audit.hh"
 #include <algorithm>
 #include <array>
@@ -32,7 +33,6 @@ using SOA_Idx::Mesh;
 
 namespace {
 
-using INTV = DS_Types::INTV_T;
 using VEC3V = DS_Types::VEC3V_T;
 using Coord = DS_Types::VEC3_T;
 
@@ -118,8 +118,8 @@ private:
   Point_Set zone_points(int z) const;
 
   VEC3V const *pc_;
-  INTV const *e2p1_, *e2p2_, *c2p_, *c2z_, *s2p1_, *s2p2_, *s2z_, *s2f_, *a2p_,
-      *a2z_;
+  std::span<int const> e2p1_, e2p2_, c2p_, c2z_, s2p1_, s2p2_, s2z_, s2f_, a2p_,
+      a2z_;
   std::vector<short> const *smask_;
   std::array<int, NKINDS> n_;
   //! face -> the real sides on it, and zone -> its corners
@@ -130,20 +130,27 @@ private:
 /*! An out-of-range key is dropped: that is `mesh_audit`'s finding, not this
     file's. */
 template <class Keep>
-CSR group_by(INTV const &key, int const n, int const nkeys, Keep const &keep) {
+CSR group_by(std::span<int const> const key, int const n, int const nkeys,
+    Keep const &keep) {
   return build_csr(
       nkeys, n,
       [&key](int const i) { return key[static_cast<std::size_t>(i)]; }, keep);
 }
 
 Identity::Identity(Mesh const &m)
-    : pc_{&m.ds->caccess_vec3v("pcoord")}, e2p1_{&m.ds->caccess_intv("m:e>p1")},
-      e2p2_{&m.ds->caccess_intv("m:e>p2")}, c2p_{&m.ds->caccess_intv("m:c>p")},
-      c2z_{&m.ds->caccess_intv("m:c>z")}, s2p1_{&m.ds->caccess_intv("m:s>p1")},
-      s2p2_{&m.ds->caccess_intv("m:s>p2")}, s2z_{&m.ds->caccess_intv("m:s>z")},
-      s2f_{&m.ds->caccess_intv("m:s>f")},
-      a2p_{m.iotas.size() > 0 ? &m.ds->caccess_intv("m:a>p") : nullptr},
-      a2z_{m.iotas.size() > 0 ? &m.ds->caccess_intv("m:a>z") : nullptr},
+    : pc_{&m.ds->caccess_vec3v("pcoord")},
+      e2p1_{host_index_map(*m.ds, "m:e>p1")},
+      e2p2_{host_index_map(*m.ds, "m:e>p2")},
+      c2p_{host_index_map(*m.ds, "m:c>p")},
+      c2z_{host_index_map(*m.ds, "m:c>z")},
+      s2p1_{host_index_map(*m.ds, "m:s>p1")},
+      s2p2_{host_index_map(*m.ds, "m:s>p2")},
+      s2z_{host_index_map(*m.ds, "m:s>z")},
+      s2f_{host_index_map(*m.ds, "m:s>f")},
+      a2p_{m.iotas.size() > 0 ? host_index_map(*m.ds, "m:a>p")
+                              : std::span<int const>{}},
+      a2z_{m.iotas.size() > 0 ? host_index_map(*m.ds, "m:a>z")
+                              : std::span<int const>{}},
       smask_{&m.sides.mask} {
   for (int k = 0; k < NKINDS; ++k)
     n_[static_cast<std::size_t>(k)] = entity(m, k).size();
@@ -153,12 +160,12 @@ Identity::Identity(Mesh const &m)
      same answer -- and so does the serial mesh, where both rings are present
      and their union is the same set of points.  Phantom sides are left out
      for the same reason on every mesh, so they cancel. */
-  fsides_ = group_by(*s2f_, n_[SIDE], n_[FACE], [this](int const s) {
+  fsides_ = group_by(s2f_, n_[SIDE], n_[FACE], [this](int const s) {
     return (*smask_)[static_cast<std::size_t>(s)] >= 1;
   });
 
   /* Ghost corners are kept: they are how a ghost zone is identified at all. */
-  zcorners_ = group_by(*c2z_, n_[CORNER], n_[ZONE], Keep_All{});
+  zcorners_ = group_by(c2z_, n_[CORNER], n_[ZONE], Keep_All{});
 }
 
 //! Put a point set in the canonical form the comparisons assume
@@ -173,7 +180,7 @@ Point_Set Identity::face_points(int const f) const {
     return out;
   for (int const side : fsides_[f]) {
     auto const s = static_cast<std::size_t>(side);
-    int const p[2] = {(*s2p1_)[s], (*s2p2_)[s]};
+    int const p[2] = {s2p1_[s], s2p2_[s]};
     for (int const q : p) {
       if (q < 0 || q >= n_[POINT])
         return Point_Set{};
@@ -189,7 +196,7 @@ Point_Set Identity::zone_points(int const z) const {
   if (z < 0 || z >= n_[ZONE])
     return out;
   for (int const c : zcorners_[z]) {
-    int const q = (*c2p_)[static_cast<std::size_t>(c)];
+    int const q = c2p_[static_cast<std::size_t>(c)];
     if (q < 0 || q >= n_[POINT])
       return Point_Set{};
     out.push_back((*pc_)[static_cast<std::size_t>(q)]);
@@ -202,7 +209,9 @@ Signature Identity::operator()(int const kind, int const i) const {
   if (i < 0 || i >= n_[static_cast<std::size_t>(kind)])
     return Signature{};
 
-  auto at = [i](INTV const *v) { return (*v)[static_cast<std::size_t>(i)]; };
+  auto at = [i](std::span<int const> const v) {
+    return v[static_cast<std::size_t>(i)];
+  };
   Point_Set own;
   bool ok{true};
   auto add = [&](int const p) {
@@ -242,7 +251,7 @@ Signature Identity::operator()(int const kind, int const i) const {
     sig.push_back(zone_points(at(s2z_)));
     break;
   default: // IOTA
-    if (a2p_ == nullptr || a2z_ == nullptr)
+    if (a2p_.empty() || a2z_.empty())
       ok = false;
     else {
       add(at(a2p_));
@@ -738,11 +747,11 @@ void Checker::check_ghost_sets() {
   start("ghosts are the ones the ghost depth defines");
   Mesh const &m = *serial_;
   int const nz = m.zones.size(), ns = m.sides.size(), nc = m.corners.size();
-  INTV const &s2z = m.ds->caccess_intv("m:s>z");
-  INTV const &s2f = m.ds->caccess_intv("m:s>f");
-  INTV const &c2z = m.ds->caccess_intv("m:c>z");
-  INTV const &c2p = m.ds->caccess_intv("m:c>p");
-  auto at = [](INTV const &v, int const i) {
+  auto const s2z = host_index_map(*m.ds, "m:s>z");
+  auto const s2f = host_index_map(*m.ds, "m:s>f");
+  auto const c2z = host_index_map(*m.ds, "m:c>z");
+  auto const c2p = host_index_map(*m.ds, "m:c>p");
+  auto at = [](std::span<int const> const v, int const i) {
     return v[static_cast<std::size_t>(i)];
   };
   auto rank_of = [&](int const z) {
@@ -767,12 +776,12 @@ void Checker::check_ghost_sets() {
         if (rank_of(a) != rank_of(b))
           zones.emplace_back(rank_of(a), b);
   };
-  auto real_zone_of = [&](INTV const &e2z, auto const &kept) {
-    return
-        [&, kept](int const e) { return kept(e) && rank_of(at(e2z, e)) >= 0; };
+  auto real_zone_of = [&](std::span<int const> const e2z, auto const &kept) {
+    return [&, kept, e2z](
+               int const e) { return kept(e) && rank_of(at(e2z, e)) >= 0; };
   };
-  auto zone_of = [&](INTV const &e2z) {
-    return [&e2z, &at](int const e) { return at(e2z, e); };
+  auto zone_of = [&](std::span<int const> const e2z) {
+    return [e2z, &at](int const e) { return at(e2z, e); };
   };
   switch (d_->opt.ghosts) {
   case Ghost_Depth::NONE:
@@ -848,7 +857,7 @@ void Checker::check_maps() {
   start("stored maps are the serial mesh's, renumbered");
   auto const layouts = d_->layouts();
   bool const ghosts = d_->opt.ghosts != Ghost_Depth::NONE;
-  INTV const &s2f = serial_->ds->caccess_intv("m:s>f");
+  auto const s2f = host_index_map(*serial_->ds, "m:s>f");
   std::vector<char> named(static_cast<std::size_t>(d_->faces.nglobal()), 0);
   for (int s = 0; s < serial_->sides.size(); ++s)
     if (serial_->sides.mask[static_cast<std::size_t>(s)] != 0 &&
@@ -860,10 +869,10 @@ void Checker::check_maps() {
       continue;
     Entity_Layout const &from = *layouts[static_cast<std::size_t>(m.kind)];
     Entity_Layout const &to = *layouts[static_cast<std::size_t>(m.target)];
-    INTV const &whole = serial_->ds->caccess_intv(m.name);
+    auto const whole = host_index_map(*serial_->ds, m.name);
     for (int r = 0; r < n_ && !enough(); ++r) {
-      INTV const &part =
-          ranks_[static_cast<std::size_t>(r)]->ds->caccess_intv(m.name);
+      auto const part =
+          host_index_map(*ranks_[static_cast<std::size_t>(r)]->ds, m.name);
       for (int l = 0; l < from.size(r) && !enough(); ++l) {
         int const g = from.global_index(r, l);
         int const sg = whole[static_cast<std::size_t>(g)];
