@@ -65,8 +65,11 @@ constexpr int QUAD_UV[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
 //! Sorted, -1 padded point list; identifies a face independent of orientation
 std::array<int, 4> face_key(Loop const &loop) {
   std::array<int, 4> key{-1, -1, -1, -1};
-  std::copy(loop.begin(), loop.end(), key.begin());
-  std::sort(key.begin(), key.begin() + static_cast<long>(loop.size()));
+  if (loop.size() < 3 || loop.size() > key.size())
+    throw std::logic_error("brick: a face has " + std::to_string(loop.size()) +
+        " points, not 3 or 4");
+  std::ranges::copy(loop, key.begin());
+  std::ranges::sort(key);
   return key;
 }
 
