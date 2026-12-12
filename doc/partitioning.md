@@ -191,13 +191,13 @@ face a rank computes still gets its full area.
 
 ### What a rank imports
 
-`--ghosts face` (the default) imports every zone sharing a face with a local
-zone; `--ghosts point` every zone sharing a point.  Both use one rule for what
-comes with a ghost zone: import every side of the zone whose face this rank
-already holds, and every corner whose point this rank already holds.  For face
-adjacency that is the ring of sides on each cut face.  The same rule covers
-point adjacency, and it guarantees that there are no ghost points, edges or
-faces.
+`--ghosts face` (the default) imports every real zone sharing a face with a
+local zone; `--ghosts point` every real zone sharing a point.  A boundary zone
+is never a ghost.  Both use one rule for what comes with a ghost zone: import
+every side of the zone whose face this rank already holds, and every corner
+whose point this rank already holds.  For face adjacency that is the ring of
+sides on each cut face.  The same rule covers point adjacency, and it
+guarantees that there are no ghost points, edges or faces.
 
 ### Who sources a shared entity
 

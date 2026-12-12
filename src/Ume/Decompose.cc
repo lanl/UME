@@ -410,7 +410,7 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
 
   /* Ghost zones.  A cut face has a real zone on each side on different ranks,
      and each rank imports the other's; the point-adjacent depth widens that to
-     every zone sharing a point, which is a strict superset. */
+     every real zone sharing a point, which is a strict superset. */
   Pairs gz;
   switch (opt.ghosts) {
   case Ghost_Depth::NONE:

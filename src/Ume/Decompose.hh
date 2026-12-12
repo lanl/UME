@@ -69,9 +69,9 @@ enum class Ghost_Depth {
       its sides are their own `m:s>s2` partners: `calc_face_area` counts each
       once, but the audit fails; diagnostic use only. */
   NONE,
-  //! Every zone sharing a face with a local zone
+  //! Every real zone sharing a face with a local zone
   FACE_ADJACENT,
-  //! Every zone sharing a point with a local zone
+  //! Every real zone sharing a point with a local zone
   POINT_ADJACENT
 };
 

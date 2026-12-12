@@ -711,11 +711,11 @@ bool Checker::sizes_match() {
 }
 
 void Checker::check_ghost_sets() {
-  /* "What a rank imports" in doc/partitioning.md: every zone sharing a face
-     (point depth: a point) with a local zone, none without ghosts; with each,
-     its sides on the faces and its corners at the points this rank holds.
-     As build_decomposition does, only real zones count: a boundary zone is on
-     the rank of the real zone behind its one face, and is never a ghost. */
+  /* "What a rank imports" in doc/partitioning.md: every real zone sharing a
+     face (point depth: a point) with a local zone, none without ghosts; with
+     each, its sides on the faces and its corners at the points this rank
+     holds.  A boundary zone is on the rank of the real zone behind its one
+     face, and is never a ghost. */
   start("ghosts are the ones the ghost depth defines");
   Mesh const &m = *serial_;
   int const nz = m.zones.size(), ns = m.sides.size(), nc = m.corners.size();
