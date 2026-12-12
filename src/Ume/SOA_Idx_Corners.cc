@@ -101,13 +101,13 @@ bool Corners::VAR_corner_csurf::init_() const {
   auto const &s2c2{caccess_intv("m:s>c2")};
   auto const &side_surf{caccess_vec3v("side_surf")};
   auto const &smask{sides().mask};
-  auto &corner_csurf = mydata_vec3v();
-  corner_csurf.assign(cll, Vec3(0.0));
-
+  auto &corner_csurf = mydata_vec3a();
   /* Indexed by corner, not by side: the loop below runs over sides but writes
-     through m:s>c1 / m:s>c2, so the extent is the corner count. */
-  Kokkos::View<Vec3 *, HostSpace> h_corner_csurf(
-      corner_csurf.data(), corner_csurf.size());
+     through m:s>c1 / m:s>c2, so the extent is the corner count.  Every
+     element is about to be accumulated into from zero, by a kernel that runs
+     on the host: sized and zeroed on the host side.  The device side is
+     brought up to date when a kernel next reads it. */
+  auto const h_corner_csurf = Ume::array_realloc_host(corner_csurf, cll);
   Kokkos::View<const Vec3 *, HostSpace> h_side_surf(
       side_surf.data(), side_surf.size());
   Kokkos::View<const int *, HostSpace> h_s2c1(s2c1.data(), s2c1.size());
