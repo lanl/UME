@@ -25,7 +25,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <sstream>
 #include <type_traits>
-#include <utility>
 
 using INTA_T = Ume::DS_Types::INTA_T;
 using VEC3A_T = Ume::DS_Types::VEC3A_T;
@@ -228,14 +227,14 @@ TEST_CASE("UME_DISCRETE_DEVICE_MEMORY selects the CUDA memory space",
 TEST_CASE("a host write reaches a device kernel", "[INTA_T][sync]") {
   INTA_T v("v", 0);
   fill_seq(v, 100); // 0, 3, ..., 297 on the host side
-  REQUIRE(device_sum(std::as_const(v)) == 3 * 4950);
+  REQUIRE(device_sum(v) == 3 * 4950);
 }
 
 TEST_CASE("a device write reaches the host", "[INTA_T][sync]") {
   INTA_T v("v", 0);
   fill_seq(v, 10);
   device_add(v, 1);
-  auto const h = Ume::host_read(std::as_const(v));
+  auto const h = Ume::host_read(v);
   for (int i = 0; i < 10; ++i)
     REQUIRE(h(i) == 3 * i + 1);
 }
@@ -256,7 +255,7 @@ TEST_CASE(
   fill_seq(v, 8);
   REQUIRE(device_sum(v) == 84); // both sides now hold 0, 3, ..., 21
   Ume::array_realloc(v, 8);
-  auto const h = Ume::host_read(std::as_const(v));
+  auto const h = Ume::host_read(v);
   for (int i = 0; i < 8; ++i)
     REQUIRE(h(i) == 0);
   REQUIRE(device_sum(v) == 0);
@@ -273,7 +272,7 @@ TEST_CASE("array_realloc zeroes a Vec3 array field", "[VEC3A_T][sync]") {
     }
     Ume::array_realloc(v, n);
     REQUIRE(device_component_sum(v) == 0.0);
-    auto const h = Ume::host_read(std::as_const(v));
+    auto const h = Ume::host_read(v);
     for (int i = 0; i < n; ++i)
       REQUIRE(h(i) == Vec3(0.0));
   }
@@ -340,10 +339,10 @@ TEST_CASE(
       h(i) = Vec3({x, 2.0 * x, 3.0 * x});
     }
   }
-  REQUIRE(device_component_sum(std::as_const(v)) == 36.0); // 6 * (0+1+2+3)
+  REQUIRE(device_component_sum(v) == 36.0); // 6 * (0+1+2+3)
 
   device_scale(v, 2.0);
-  auto const h = Ume::host_read(std::as_const(v));
+  auto const h = Ume::host_read(v);
   for (int i = 0; i < 4; ++i) {
     double const x = static_cast<double>(i);
     REQUIRE(h(i)[0] == 2.0 * x);
