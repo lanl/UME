@@ -80,13 +80,14 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
-
   int mype = 0;
 #ifdef HAVE_MPI
   Ume::Comm::MPI comm(&argc, &argv);
 
   mype = comm.pe();
 #endif
+  if (mype == 0)
+    std::cout << "Initializing mesh..." << std::endl;
 
   Ume::initialize(argc, argv);
 
