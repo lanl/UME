@@ -279,7 +279,9 @@ template <class Field> std::pair<Field, Field> numbered_and_zeroed() {
     auto const h = Ume::host_overwrite(field);
     for (std::size_t i = 0; i < n; ++i)
       h(i) = Elem(static_cast<Base>(i + 1));
-    return {field, Field("received", n)};
+    Field received("received", 0);
+    Ume::array_realloc(received, n);
+    return {field, received};
   } else {
     Field field(n);
     for (std::size_t i = 0; i < n; ++i)
