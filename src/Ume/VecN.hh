@@ -158,8 +158,19 @@ public:
     lhs /= rhs;
     return lhs;
   }
-  
-  constexpr auto operator<=>(const_ref rhs) const = default;
+
+  /*! Not defaulted: std::array's operator<=> subscripts with std::array's
+      operator[], which operator[] above avoids. */
+  KOKKOS_INLINE_FUNCTION
+  constexpr std::compare_three_way_result_t<T> operator<=>(
+      const_ref rhs) const {
+    for (size_t i = 0; i < N; ++i) {
+      auto const c = data_.data()[i] <=> rhs.data_.data()[i];
+      if (c != 0)
+        return c;
+    }
+    return std::compare_three_way_result_t<T>::equivalent;
+  }
   constexpr bool operator==(const_ref rhs) const = default;
   constexpr bool operator==(T const &rhs) const {
     return std::all_of(
