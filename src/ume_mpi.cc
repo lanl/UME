@@ -862,7 +862,7 @@ double component(VEC3_T const &v, int const k) { return v[k]; }
 template <class Field>
 void print_checksum(
     int const mype, char const *const name, Field const &field) {
-  auto const h = Ume::host_read(field);
+  auto const &h = Ume::host_read(field);
   std::size_t const n = Ume::field_size(field);
   long double sum = 0.0L;
   std::uint64_t hash = 0xcbf29ce484222325ULL; // FNV-1a offset basis
