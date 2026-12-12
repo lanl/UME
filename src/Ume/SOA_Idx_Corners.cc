@@ -67,14 +67,15 @@ bool Corners::VAR_corner_vol::init_() const {
   auto const &s2c2{caccess_intv("m:s>c2")};
   auto const &side_vol{caccess_dblv("side_vol")};
   auto const &smask{sides().mask};
-  auto &corner_vol = mydata_dblv();
-  corner_vol.assign(cll, 0.0);
+  auto &corner_vol = mydata_dbla();
+  /* Every element is about to be accumulated into from zero, by a kernel
+     that runs on the host: sized and zeroed on the host side. The device side
+     is brought up to date when a kernel next reads it. */
+  auto const h_corner_vol = Ume::array_realloc_host(corner_vol, cll);
 
   Kokkos::View<const int *, HostSpace> h_s2c1(s2c1.data(), s2c1.size());
   Kokkos::View<const int *, HostSpace> h_s2c2(s2c2.data(), s2c2.size());
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
-  Kokkos::View<double *, HostSpace> h_corner_vol(
-      corner_vol.data(), corner_vol.size());
   Kokkos::View<const double *, HostSpace> h_side_vol(
       side_vol.data(), side_vol.size());
 

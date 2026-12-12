@@ -15,6 +15,7 @@
 
 #include "Ume/mesh_audit.hh"
 #include "Ume/CSR.hh"
+#include "Ume/array_types.hh"
 #include "Ume/index_map.hh"
 #include <algorithm>
 #include <array>
@@ -1002,7 +1003,7 @@ void Auditor::geometry() {
   auto const &pcoord = m_.ds->caccess_vec3v("pcoord");
   auto const &side_vol = m_.ds->caccess_dblv("side_vol");
   auto const &side_surz = m_.ds->caccess_vec3v("side_surz");
-  auto const &corner_vol = m_.ds->caccess_dblv("corner_vol");
+  auto const corner_vol = host_read(m_.ds->caccess_dbla("corner_vol"));
   auto const &csurf = m_.ds->caccess_vec3v("corner_csurf");
   auto const &point_norm = m_.ds->caccess_vec3v("point_norm");
 
@@ -1315,7 +1316,7 @@ void Auditor::census() {
      Corners fed exclusively by phantom (smask < 0) sides have
      corner_vol == 0 and are numerically inert. */
   if (opt_.geometry && ranges_ok_) {
-    auto const &corner_vol = m_.ds->caccess_dblv("corner_vol");
+    auto const corner_vol = host_read(m_.ds->caccess_dbla("corner_vol"));
     int neg_vol_corners{0};
     for (int c = 0; c < cl_; ++c)
       if (cmask_[c] < 0 && corner_vol[c] != 0.0)

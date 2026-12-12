@@ -15,6 +15,7 @@
 
 #include "Ume/Brick_Mesh.hh"
 #include "Ume/Comm_Transport.hh"
+#include "Ume/array_types.hh"
 #include "Ume/index_map.hh"
 #include "Ume/mesh_audit.hh"
 #include "Ume/random.hh"
@@ -886,7 +887,7 @@ bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
   };
 
   auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
-  auto const &corner_vol = mesh.ds->caccess_dblv("corner_vol");
+  auto const corner_vol = host_read(mesh.ds->caccess_dbla("corner_vol"));
   auto const &point_norm = mesh.ds->caccess_vec3v("point_norm");
   auto const &zmask = mesh.zones.mask;
   auto const &pmask = mesh.points.mask;

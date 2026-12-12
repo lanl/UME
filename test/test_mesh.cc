@@ -186,8 +186,10 @@ TEST_CASE("an empty mesh can still derive its variables", "[mesh]") {
   for (char const *name : {"zcoord", "fcoord", "ecoord", "side_surf",
            "side_surz", "corner_csurf", "point_norm"})
     CHECK(mesh.ds->caccess_vec3v(name).empty());
-  for (char const *name : {"side_vol", "corner_vol"})
-    CHECK(mesh.ds->caccess_dblv(name).empty());
+  CHECK(mesh.ds->caccess_dblv("side_vol").empty());
+  /* The array fields are DualViews, which have extent() rather than
+     empty(). */
+  CHECK(mesh.ds->caccess_dbla("corner_vol").extent(0) == 0);
   /* The ragged derivations index their accumulators with `at()`, so all they
      have to do here is not throw -- there are no rows to look at. */
   for (char const *name :
