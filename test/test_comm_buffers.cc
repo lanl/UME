@@ -88,9 +88,11 @@ TEMPLATE_TEST_CASE("comm buffers: pack then unpack is the identity", "[comm]",
 TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
     "[comm][DBLA_T]") {
   using Field = DS_Types::DBLA_T;
+  constexpr bool tracks_newest = !Field::impl_dualview_is_single_device;
   Field field("field", 8);
+  Field scribbled("scribbled", 8);
   Field original("original", 8);
-  for (Field *f : {&field, &original}) {
+  for (Field *f : {&field, &scribbled, &original}) {
     auto const h = Ume::host_overwrite(*f);
     for (std::size_t i = 0; i < h.extent(0); ++i)
       h(i) = static_cast<double>(i + 1);
@@ -102,13 +104,17 @@ TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
   bufs.pack(field);
 
   /* Scribble over the field so the unpack has to put the values back rather
-     than merely leave them alone. On the device side, so that the unpack, which
-     runs on the host side, has to sync from it first. */
-  Kokkos::deep_copy(Ume::device_overwrite(field), 0.0);
-  // Positive control: the scribble must flip the comparison checked below.
-  REQUIRE_FALSE(Ume::array_equal(field, original));
+     than merely leave them alone. On the device side, leaving the host side
+     stale: the control reads `scribbled`, as reading `field` would sync it. */
+  for (Field *f : {&field, &scribbled})
+    Kokkos::deep_copy(Ume::device_overwrite(*f), 0.0);
+  REQUIRE_FALSE(Ume::array_equal(scribbled, original));
+  if constexpr (tracks_newest)
+    REQUIRE(field.need_sync_host());
 
   bufs.unpack(field, Op::OVERWRITE);
+  if constexpr (tracks_newest)
+    CHECK(field.need_sync_host()); // unpacked on the device side
 
   /* Only the exchanged entities come back; the rest stay zero. */
   auto const h_field = Ume::host_read(field);
@@ -118,8 +124,7 @@ TEST_CASE("comm buffers: pack then unpack is the identity for an array field",
   for (std::size_t i : {3u, 6u, 7u})
     CHECK(h_field(i) == 0.0);
 
-  /* And a kernel sees what the unpack wrote: unpack() has to mark the host
-     side modified, or the device side keeps the scribble. */
+  /* And a kernel sees what the unpack wrote. */
   CHECK(comm_buffers_test::device_sum(field) == 1.0 + 3.0 + 5.0 + 2.0 + 6.0);
 }
 
