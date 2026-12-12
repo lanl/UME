@@ -98,9 +98,8 @@ add_library(Ume
   process_mgmt.cc
   )
 
-# Note: UME_SERIAL and UME_DISCRETE_DEVICE_MEMORY are defined in the top-level
-# CMakeLists.txt, so that every target in the project sees the same typedefs
-# in mem_exec_spaces.hh.  A project that links an installed Ume has to see
+# Note: UME_SERIAL and UME_DISCRETE_DEVICE_MEMORY change the typedefs in
+# mem_exec_spaces.hh, so a project that links an installed Ume has to see
 # them too.
 if (UME_SERIAL)
   target_compile_definitions(Ume INTERFACE $<INSTALL_INTERFACE:UME_SERIAL>)
@@ -166,8 +165,8 @@ target_compile_options(Ume
 
 if (Kokkos_ENABLE_CUDA)
   if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    # Clang offload. Note nvcc_wrapper reports as GNU (it wraps the host
-    # compiler), so it correctly takes the nvcc branch below.
+    # Clang offload. nvcc_wrapper reports as its host compiler: it takes the
+    # nvcc branch below with g++ as host, and this one with clang++.
     target_compile_options(Ume PUBLIC -Wno-unknown-cuda-version -Wno-deprecated-attributes)
     # Clang applies relaxed constexpr by default and rejects
     # --expt-relaxed-constexpr as an unknown argument.

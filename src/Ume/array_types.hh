@@ -110,20 +110,19 @@ using ArrayRank1 = Kokkos::View<T *, DefaultMemSpace, MemUnmanaged>;
  * was modified last, and copies between them only when one is stale.
  * NOTE: unlike ArrayRank1, this *owns* its allocations. The Datastore holds
  * the only handle to a field, so the handle itself has to keep the memory
- * alive. Copies of a DualView share its views and its record of which side
- * is current, as copies of a View share its allocation.
+ * alive.
  * Reach the contents only through host_read(), host_write(),
  * host_overwrite(), device_read(), device_write() and device_overwrite()
  * below, never through view_host()/view_device() directly: those helpers do
  * the syncing and the marking, and a write that is not marked leaves the other
- * side stale without any error. Size one only through array_realloc() and
- * array_resize().
+ * side stale without any error. Size one only through the helpers below.
  * Where DefaultMemSpace is HostSpace (a host-only build) both sides are the
  * same allocation and the bookkeeping is skipped; under CudaUVMSpace they are
  * also one allocation, but the bookkeeping runs. Only a discrete device space
  * such as CudaSpace has two copies, so only there does a missing mark show.
- * Kokkos must be initialized before one of these is resized/allocated, and
- * they must all be destroyed before Kokkos is finalized.
+ * Kokkos must be up while one is allocated: create one only after
+ * Ume::initialize() and destroy it, and any Mesh holding it, before
+ * Ume::finalize().
  */
 template <typename T>
 using DArrayRank1 = Kokkos::DualView<T *, DefaultMemSpace>;
@@ -141,7 +140,6 @@ using ArrayRank4 =
 
 namespace Ume {
 
-//! Matches any Rank-1 Kokkos view
 template <typename V>
 concept Rank1View = Kokkos::is_view_v<V> && (V::rank() == 1);
 
@@ -156,8 +154,8 @@ namespace detail {
 
 //! Fence before the host touches a field's host side, if that is managed
 /*! Under CudaUVMSpace a DualView's host side is managed memory, which on a GPU
-    without concurrentManagedAccess (this WSL2 stack, Windows) the host must
-    not touch while any kernel is running. A sync that copies fences, but one
+    without concurrentManagedAccess (WSL2, Windows) the host must not touch
+    while any kernel is running. A sync that copies fences, but one
     that finds the host side already current does nothing, so the host helpers
     fence here before handing out a view of managed memory. Where the host side
     is HostSpace -- a host-only build, or a discrete device space -- this is
@@ -170,11 +168,10 @@ template <Rank1DualView F> void fence_if_host_side_is_managed() {
 } // namespace detail
 
 /* Intent-named access to a Datastore field. Each returns a view of the side
-   asked for, after syncing it from the other side if that one is newer, and
-   the write forms mark the side modified, so that the other side is brought
-   up to date only when it is next asked for. For the std::vector field types
-   the host forms are the field itself, so code generic over the field type,
-   such as Comm::Buffers<T>, works for both.
+   asked for, and the write forms mark the side modified, so that the other
+   side is brought up to date only when it is next asked for. For the
+   std::vector field types the host forms are the field itself, so code
+   generic over the field type, such as Comm::Buffers<T>, works for both.
 
    - *_read:      sync, then a const view.
    - *_write:     sync, mark modified, then a view: for writing some elements
@@ -266,8 +263,7 @@ template <typename F> std::size_t field_size(F const &field) {
     garbage. Kokkos::realloc() to the same extent also marks both sides
     current, leaving the host side holding the old contents as though they
     were synced; marking the device side modified afterwards makes the next
-    host access copy the zeros over. Callers that go on to fill every element
-    on the host ask for host_overwrite() next, which drops that mark again. */
+    host access copy the zeros over. */
 template <Rank1DualView F> void array_realloc(F &field, size_t const len) {
   using T = typename F::non_const_value_type;
   Kokkos::realloc(Kokkos::WithoutInitializing, field, len);
@@ -292,12 +288,9 @@ template <Rank1DualView F> auto array_realloc_host(F &field, size_t const len) {
 }
 
 //! Resize a field, preserving the overlapping elements
-/*! Equivalent to Kokkos::resize(), but avoids the loop-bound underflow that
-    Kokkos::resize() hits when either the old or new extent is zero.
-    Contents are preserved because callers such as Entity::resize() grow an
-    already-populated map and then read back the original elements. A DualView
-    resizes the side modified last (the device side when both are current) and
-    gives the other side fresh zeroed storage, marked stale. */
+/*! Kokkos::resize(), except that a resize from or to length zero reallocates
+    instead. A DualView resizes the side modified last (the device side when
+    both are current) and marks the other side stale. */
 template <Rank1DualView F> void array_resize(F &field, size_t const len) {
   if (field.extent(0) == len)
     return;
@@ -326,23 +319,16 @@ template <Rank1DualView F> void write_bin(std::ostream &os, F const &data) {
 }
 
 //! Binary read for a Rank-1 array field
-/*! NOTE: this resizes `data` to the stored length, so Kokkos must already be
-    initialized when this is called. */
 template <Rank1DualView F> void read_bin(std::istream &is, F &data) {
   using T = typename F::non_const_value_type;
   size_t len{0};
   read_bin(is, len);
   /* A stream that ends inside the length word leaves the bytes it got in
-     `len`; a failed read is an empty one.  Without this, a corrupt or
-     truncated input reaches the allocator as a garbage length -- a wrong tag
-     in the mesh format asks for 512 TiB and aborts, rather than failing the
-     stream the way the std::vector reader in utils.hh does. */
+     `len`; a failed read is an empty one. */
   if (!is)
     len = 0;
   array_realloc(data, len);
   if (len > 0) {
-    /* Read straight into the host side; the device side is brought up to
-       date when a kernel next asks for it. */
     auto const h = host_overwrite(data);
     is.read(reinterpret_cast<char *>(h.data()),
         static_cast<std::streamsize>(sizeof(T) * len));
@@ -350,16 +336,15 @@ template <Rank1DualView F> void read_bin(std::istream &is, F &data) {
   Ume::skip_line(is);
 }
 
-/* A plain Rank-1 view is not a Datastore field type any longer. These would
-   otherwise fall through to the generic scalar templates in utils.hh and
-   write or read the view *handle*. */
+/* A plain Rank-1 view is not a Datastore field type. These would otherwise
+   fall through to the generic scalar templates in utils.hh and write or read
+   the view *handle*. */
 template <Rank1View V> void write_bin(std::ostream &os, V const &data) = delete;
 template <Rank1View V> void read_bin(std::istream &is, V &data) = delete;
 
 //! Element-wise equality for two Rank-1 array fields
-/*! NOTE: Kokkos::View::operator== compares *handles* (is this the same
-    allocation?), not contents, so it cannot be used to compare two
-    independently-read fields. */
+/*! NOTE: a DualView has no operator==, and View's compares handles, not
+    contents. */
 template <Rank1DualView F, Rank1DualView G>
 bool array_equal(F const &lhs, G const &rhs) {
   if (lhs.extent(0) != rhs.extent(0))

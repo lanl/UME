@@ -172,10 +172,8 @@ bool Sides::VAR_side_surz::init_() const {
 
   auto const &smask{sides().mask};
   auto &side_surz = mydata_vec3a();
-  /* Written by a kernel that runs on the host, which sets only the local
-     sides and leaves the ghosts to the scatter: sized and zeroed on the host
-     side.  The device side is brought up to date when a kernel next reads
-     it. */
+  /* Only the local sides are set below; the ghosts are left zero for the
+     scatter. */
   auto const h_side_surz_k = Ume::array_realloc_host(side_surz, sll);
   Kokkos::View<const Vec3 *, HostSpace> h_fx(fx.data(), fx.size());
   Kokkos::View<const Vec3 *, HostSpace> h_px(px.data(), px.size());

@@ -65,8 +65,9 @@ public:
   /*! This creates a single communication buffer and a buffer index to entity
       index map that spans all of the neighboring partitions.  The device-side
       pack and unpack need the map on the device: given `device_map`, they take
-      it from there, uploading it only when it changed, rather than uploading
-      it every time.  An Entity keeps one for each of its neighbor lists. */
+      it from there, uploading it only when it is marked stale or changes
+      length, rather than every time.  An Entity keeps one for each of its
+      neighbor lists. */
   explicit Buffers(Neighbors const &neighs,
       DeviceMirror<size_t> const *device_map = nullptr);
   Buffers() = delete;
@@ -85,8 +86,7 @@ public:
       array field whose device side was modified since its host side was
       current, so that the field stays on the device and only the buffer is
       copied to the host for the transport; the host otherwise -- every
-      std::vector field, and every field in a build whose host and device
-      are one memory space. */
+      std::vector field, and every field where DefaultMemSpace is HostSpace. */
   void pack(T const &entity_field);
   //! Scatter from buffer to field, combining field elements with Op
   /*! You may be getting values for a single element from multiple remotes, so

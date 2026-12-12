@@ -22,9 +22,10 @@
  * environments. The default memory space used in the CUDA programming
  * environment is the discrete device memory space CudaSpace as well, unless the
  * UME_DISCRETE_DEVICE_MEMORY build option is turned off, which selects the
- * unified virtual memory space CudaUVMSpace. Discrete memory is used because
- * the page-migrating memory spaces HIPManagedSpace and SYCLSharedUSMSpace
- * suffer severe performance degradation unless the XNACK feature is enabled.
+ * unified virtual memory space CudaUVMSpace. HIP and SYCL use discrete memory
+ * because the page-migrating memory spaces HIPManagedSpace and
+ * SYCLSharedUSMSpace suffer severe performance degradation unless the XNACK
+ * feature is enabled.
  * There is an enormous amount of prerequisites at the hardware and software
  * level that must be met for the XNACK feature to be truly enabled for this
  * appliation:

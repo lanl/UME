@@ -30,10 +30,7 @@
 #define IVREAD(N) read_bin(is, ds().access_intv(N))
 #define RESIZE(N, S) (ds().access_intv(N)).resize(S)
 
-/*! The INTA_T (managed Rank-1 int view) counterparts of the INTV_T macros
-    above. A Kokkos view has no `resize()` member and its `operator==` compares
-    allocation handles rather than contents, so these cannot simply reuse the
-    vector spellings. */
+/*! The INTA_T (DualView) counterparts of the INTV_T macros above. */
 #define IAEQOP(N) \
   (Ume::array_equal(ds().caccess_inta(N), rhs.ds().caccess_inta(N)))
 #define IAWRITE(N) Ume::write_bin(os, ds().caccess_inta(N))

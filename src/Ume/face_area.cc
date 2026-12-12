@@ -23,21 +23,15 @@ using Mesh = SOA_Idx::Mesh;
 using DBLA_T = DS_Types::DBLA_T;
 
 void calc_face_area(Mesh &mesh, DBLA_T &face_area) {
-  /* The masks are host vectors with device copies that are uploaded once and
-     kept until the masks change. */
   auto const side_type = mesh.sides.device_mask();
   auto const face_comm_type = mesh.faces.device_comm_type();
-  /* m:s>f, m:s>s2 and side_surz are array fields, so the kernel reads their
-     device sides directly, copied from the host side only when that was
-     modified since. */
   auto const s_to_f_map = Ume::device_read(mesh.ds->caccess_inta("m:s>f"));
   auto const s_to_s2_map = Ume::device_read(mesh.ds->caccess_inta("m:s>s2"));
   auto const surz = Ume::device_read(mesh.ds->caccess_vec3a("side_surz"));
 
   int const sl = mesh.sides.local_size();
 
-  /* The output is an array the caller sized, zeroed here on the device: every
-     element is about to be rewritten, so nothing is copied over first. */
+  /* The caller sizes the output. */
   auto const d_face_area = Ume::device_overwrite(face_area);
   Kokkos::deep_copy(d_face_area, 0.0);
 

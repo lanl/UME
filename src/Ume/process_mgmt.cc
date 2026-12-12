@@ -23,11 +23,8 @@
 #ifdef HAVE_MPI
 #include <mpi.h>
 #endif
-/* libunwind is host-only, so it stays out of the device passes as well as
-   the CUDA builds: HIP compiles this file for the GPU too. On an MI300A, with
-   Kokkos' OpenMP backend adding -fopenmp, that pass stopped on an undeclared
-   unw_strerror -- most likely because it found LLVM's own libunwind.h, which
-   lacks unw_strerror before LLVM 22, instead of the system one. */
+/* libunwind is host-only: keep it out of CUDA builds and out of HIP's device
+   pass, which compiles this file for the GPU too. */
 #if !defined(__CUDACC__) && !defined(__HIP_DEVICE_COMPILE__)
 #ifndef NO_LIBUNWIND
 #define UNW_LOCAL_ONLY
@@ -75,9 +72,6 @@ void show_backtrace() {
           ip = 0xDEADBEEF;
         if (unw_get_reg(&cursor, UNW_REG_SP, &sp))
           sp = 0xDEADBEEF;
-        /* Demangle the C++ symbol name when we can; __cxa_demangle returns
-           null and a non-zero status for anything it cannot parse (a C symbol,
-           for instance), in which case fall back to the raw name. */
         int status = 0;
         char *demangled = abi::__cxa_demangle(procname, nullptr, nullptr,
             &status);
@@ -159,8 +153,7 @@ void initialize(int &argc, char *argv[]) {
      reverse order of registration and construction, so registering finalize()
      after Kokkos::initialize and the first GetMemPool() have constructed their
      statics means exit() runs it while both still exist; finalize() finalizes
-     the pool.  finalize() is idempotent, so the normal path that calls it
-     explicitly is unaffected. */
+     the pool. */
   GetMemPool();
   static bool at_exit_registered = false;
   if (!at_exit_registered) {
@@ -173,13 +166,10 @@ void initialize(int &argc, char *argv[]) {
 
     GetMemPool().IsPoolEnabled() = true;
 
-    /* Set pool defaults if environment variables are not set.  The pool lives
-       in DefaultMemSpace, which on a GPU is device memory that is reserved in
-       full here, once per rank: several ranks sharing one GPU each take this
-       much of it, whether or not anything claims from the pool.  At the 8000
-       MB this used to be, four ranks asked for 32 GB of a 12 GB GPU, which
-       WSL2 pages out to the host rather than refusing, running ume_mpi 20 to
-       80 times slower.  MEMORY_POOL_SIZE_MB sets a larger pool where one is
+    /* Set pool defaults if environment variables are not set.  The pool is
+       allocated in full here, in DefaultMemSpace, once per rank, whether or
+       not anything claims from it: ranks that share a device each allocate
+       this much.  MEMORY_POOL_SIZE_MB sets a larger pool where one is
        needed. */
     constexpr unsigned blockSizeBytes = 128;
     constexpr size_t defaultSizeMB = 1024;

@@ -78,10 +78,8 @@ void renumber_a(SOA_Idx::Mesh &mesh);
 /*! Assumes that Y is already renumbered smoothly, so that ordering X
  * based on Y will produce a smooth ordering of X.
  *
- * `x_to_y_map` is templated because connectivity maps may be stored either as
- * INTV_T (std::vector) or INTA_T (a Kokkos view); both support size() and
- * subscripting, which is all this function needs. An INTA_T must be passed
- * through Ume::host_read(), since this runs on the host. */
+ * `x_to_y_map` is templated so that it takes an INTV_T or the host view of an
+ * INTA_T (Ume::host_read()); it needs only size() and subscripting. */
 template <typename MeshEntity1, typename MeshEntity2, typename XToYMap>
 void new_numbering(MeshEntity1 const &x, MeshEntity2 const &y,
                     XToYMap const &x_to_y_map,

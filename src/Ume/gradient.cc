@@ -32,9 +32,6 @@ using VEC3_T = DS_Types::VEC3_T;
 
 void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
     VEC3A_T &zone_gradient, VEC3A_T &point_gradient) {
-  /* NOTE: m:c>z, m:c>p, corner_vol, corner_csurf and point_norm are array
-     fields, so the kernels below read their device sides directly; those are
-     copied from the host side only when it was modified since. */
   auto const c_to_z_map = Ume::device_read(mesh.ds->caccess_inta("m:c>z"));
   auto const c_to_p_map = Ume::device_read(mesh.ds->caccess_inta("m:c>p"));
   int const num_local_corners = mesh.corners.local_size();
@@ -50,9 +47,8 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   int const pl = mesh.points.local_size();
   int const cl = mesh.corners.local_size();
 
-  /* The outputs are arrays, zeroed on the device: array_realloc() to the
-     extent they already have keeps their allocations and fills the device
-     side, so nothing is copied over only to be overwritten. */
+  /* The outputs are accumulated into on the device, where array_realloc()
+     zeroes them. */
   Ume::array_realloc(point_gradient, pll);
   Ume::array_realloc(zone_gradient, mesh.zones.size());
 
@@ -76,9 +72,6 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
 
   auto d_point_gradient = Ume::device_write(point_gradient);
   auto const d_point_volume = Ume::device_write(point_volume);
-  /* An array: its device side is copied from the host side only when that was
-     modified since, so a field that does not change between calls is copied
-     once. */
   auto const d_zone_field = Ume::device_read(zone_field);
 
 
@@ -94,16 +87,12 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
         }
       });
 
-  /* gathscat works on the host side, so "gradzatz-1"'s accumulation has to
-     come back from the device before it runs and go out again afterwards;
-     otherwise the exchange sums zeros and "gradzatz-2" divides by a volume
-     that never saw its neighbors' contributions.  The exchange's host_read()
-     and host_write() do that for both arrays, copying only where host and
-     device are separate memory. */
+  /* The exchanges run on the device side, which "gradzatz-1" left newest
+     (Comm::Buffers::pack, unpack). */
   mesh.points.gathscat(Ume::Comm::Op::SUM, point_volume);
   mesh.points.gathscat(Ume::Comm::Op::SUM, point_gradient);
 
-  /* Ask again: the exchange wrote the host sides. */
+  /* Ask again: the exchange marked the side it wrote modified. */
   auto const d_summed_point_volume = Ume::device_read(point_volume);
   d_point_gradient = Ume::device_write(point_gradient);
 
@@ -128,7 +117,7 @@ void gradzatz(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
       });
 
   mesh.points.scatter(point_gradient);
-  /* The scatter wrote the host side; the zone gradient reads this. */
+  /* Ask again after the scatter; the zone gradient reads this. */
   auto const d_scattered_point_gradient = Ume::device_read(point_gradient);
 
   /* Accumulate the zone volume.  Note that we need to allocate a zone field for
@@ -176,12 +165,8 @@ void gradzatp_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
   int const num_local_points = mesh.points.local_size();
 
   DBLV_T point_volume(num_points, 0.0);
-  /* The output is an array, sized and zeroed on the host side, where this
-     routine accumulates into it. */
   auto h_point_gradient = Ume::array_realloc_host(point_gradient, num_points);
 
-  /* This routine runs on the host, so read the host sides of the map, the
-     corner volume, the corner surface vectors and the point normals. */
   auto const h_c_to_z_map = Ume::host_read(c_to_z_map);
   auto const h_corner_volume = Ume::host_read(corner_volume);
   auto const h_csurf = Ume::host_read(csurf);
@@ -240,15 +225,11 @@ void gradzatz_invert(Ume::SOA_Idx::Mesh &mesh, DBLA_T const &zone_field,
 
   // Get the field gradient at each mesh point.
   gradzatp_invert(mesh, zone_field, point_gradient);
-  /* The output is an array, sized and zeroed on the host side, where this
-     routine accumulates into it. */
   auto const h_zone_gradient =
       Ume::array_realloc_host(zone_gradient, mesh.zones.size());
 
   Kokkos::View<const short *, HostSpace> h_zone_type(
       zone_type.data(), zone_type.size());
-  /* This routine runs on the host, so read the host sides of the map and the
-     corner volume. */
   auto const h_corner_volume = Ume::host_read(corner_volume);
   auto const h_c_to_p_map = Ume::host_read(c_to_p_map);
   auto const h_point_gradient = Ume::host_read(point_gradient);
@@ -285,9 +266,7 @@ namespace {
    component-wise test would add nothing.  A NaN makes the norm NaN, and every
    comparison with a NaN is false: the test is `!(norm <= tol)` rather than
    `norm > tol` so that a NaN is reported, since a kernel that produced one is
-   the result this check most has to show.  There is no early return for two
-   equal gradients: on arrays `==` would compare the handles, not the
-   contents. */
+   the result this check most has to show. */
 int report_entity_mismatches(std::ostream &os, int const mype,
     SOA_Idx::Entity const &entity, char const tag, std::string_view const label,
     VEC3A_T const &grad, VEC3A_T const &grad_invert, double const tol) {

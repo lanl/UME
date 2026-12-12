@@ -176,12 +176,10 @@ struct Entity {
 
   /*! @name Device copies of mask and comm_type
 
-      For kernels, which read them but never write them. The vectors above
-      are the only real copies; these are snapshots in DevExecMemSpace (see
-      DeviceMirror), uploaded on first use and again after resize(), read(),
-      or masks_changed(). Code that writes `mask` or `comm_type` in place
-      after a kernel may have read them has to call masks_changed(); a Debug
-      build asserts that none skipped it. */
+      For kernels, which read them but never write them (see DeviceMirror).
+      resize() and read() mark them stale; code that writes `mask` or
+      `comm_type` in place after a kernel may have read them has to call
+      masks_changed(). */
   ///@{
   //! A device copy of `mask`
   DeviceMirror<short>::view_type device_mask() const {
@@ -198,11 +196,10 @@ struct Entity {
   }
   //! Mark the device copies of the buffer maps of `myCpys` and `mySrcs` stale
   /*! gather(), scatter() and gathscat() hand each Comm::Buffers they build a
-      DeviceMirror of its buffer-to-entity map, so that an exchange on the
-      device uploads the map only when the neighbor lists change; read() and
-      resize() mark them stale, and code that edits `myCpys` or `mySrcs` in
-      place after an exchange has to call this. A Debug build asserts that
-      none skipped it. */
+      DeviceMirror of its buffer-to-entity map; read() and resize() mark them
+      stale, and code that edits `myCpys` or `mySrcs` in place after an
+      exchange has to call this. A Debug build checks for a missed call at
+      the next exchange that runs on the device. */
   void neighbors_changed() {
     cpy_map_mirror_.invalidate();
     src_map_mirror_.invalidate();

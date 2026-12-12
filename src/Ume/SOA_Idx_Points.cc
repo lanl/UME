@@ -93,9 +93,6 @@ bool Points::VAR_point_norm::init_() const {
   auto const &pmask{points().mask};
   auto &point_norm = mydata_vec3a();
 
-  /* Every element is about to be accumulated into from zero, by a kernel
-     that runs on the host: sized and zeroed on the host side.  The device
-     side is brought up to date when a kernel next reads it. */
   auto const h_point_norm_k = Ume::array_realloc_host(point_norm, pll);
   auto const h_side_surz = Ume::host_read(side_surz);
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());

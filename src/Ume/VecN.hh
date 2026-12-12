@@ -53,13 +53,10 @@ public:
     data_.fill(v);
     return *this;
   }
-  /*! NOTE: these subscript through `data()` rather than std::array's own
-      operator[]. Fedora's libstdc++ enables _GLIBCXX_ASSERTIONS by default,
-      whose bounds check calls std::__glibcxx_assert_fail() -> abort(). That
-      is not callable from device code, and emitting it into a CUDA kernel
-      fails at the ptxas stage with "Unresolved extern function 'abort'".
-      KOKKOS_ASSERT keeps the bounds check in debug builds, routed through
-      Kokkos::abort(), which is device-safe. */
+  /*! NOTE: these subscript through `data()`: std::array::operator[] under
+      _GLIBCXX_ASSERTIONS calls std::__glibcxx_assert_fail(), which device
+      code cannot. KOKKOS_ASSERT keeps a device-safe bounds check in debug
+      builds. */
   KOKKOS_INLINE_FUNCTION
   constexpr T &operator[](size_t const i) {
     KOKKOS_ASSERT(i < N);
