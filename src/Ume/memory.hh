@@ -186,7 +186,8 @@ public:
     }
 
     /* Claim doesn't fit anywhere, so we can't allocate it */
-    Ume::error_stop("Memory pool cannot claim memory.");
+    Ume::error_stop("Memory pool cannot claim memory. "
+                    "MEMORY_POOL_SIZE_MB sets the pool's size.");
     return nullptr;
   } // Claim
 
