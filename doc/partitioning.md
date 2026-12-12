@@ -54,7 +54,7 @@ pieces are chosen and what the split costs.
 | shared | a point, edge or face that lies on a cut and so exists, as an entity that is not a ghost, on more than one rank |
 | SOURCE, COPY | of the several instances of a shared entity, one is the SOURCE and holds the authoritative value; the rest are COPYs |
 | `gathscat` | gather-scatter: the exchange that reconciles the instances of a shared entity.  Every COPY sends its contribution to the SOURCE, which combines them (here with `SUM`) and sends the result back |
-| element | one entity's worth of data in one message: the unit the communication metrics count, independent of what is being exchanged.  Its size depends on the field: 8 bytes for a `DBLV` (scalar `double`) field, 24 for a `VEC3V` (3-vector) one |
+| element | one entity's worth of data in one message: the unit the communication metrics count, independent of what is being exchanged.  Its size depends on the field: 8 bytes for a scalar `double` field, 24 for a 3-vector one |
 | cut | the surface between two parts.  A *cut face* is an interior face whose two zones went to different parts |
 | dual graph | the graph a mesh induces for graph partitioners: a vertex per real zone, an edge per interior face |
 | hypergraph, net | the hypergraph a mesh induces for hypergraph partitioners: a vertex per real zone, and a *net* (hyperedge) per point, holding every zone that touches that point |
@@ -449,7 +449,7 @@ Decomposition metrics for 4 parts
 `point lambda-1` is the main figure.  A point held by λ(*p*) ranks needs
 λ(*p*)−1 copies, and each copy is one element in one direction of
 `points.gathscat`, so Σ(λ−1) is exactly the number of point elements on the
-wire.  `gradzatz` does a `DBLV` and a `VEC3V` gathscat plus a `VEC3V` scatter,
+wire.  `gradzatz` does a `DBLA` and a `VEC3A` gathscat plus a `VEC3A` scatter,
 so the byte figure beside it is about 88 Σ(λ−1): 2×8 for the scalar gathscat,
 2×24 for the vector one and 24 for the one-way scatter.  It is printed so that
 it can be set beside a measured run time.

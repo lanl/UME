@@ -293,8 +293,8 @@ void report(Metrics const &m, std::ostream &os) {
   }
 
   long const lambda1 = m.kinds[POINT].duplicated;
-  /* `gradzatz` moves a DBLV and a VEC3V through `points.gathscat`, each of
-     which sends and receives, plus a VEC3V `scatter`: (8 + 24) * 2 + 24
+  /* `gradzatz` moves a DBLA and a VEC3A through `points.gathscat`, each of
+     which sends and receives, plus a VEC3A `scatter`: (8 + 24) * 2 + 24
      bytes per duplicated point. */
   os << "  cut faces:           " << m.cut_faces << " of " << m.interior_faces
      << " interior, " << m.cut_face_points << " points on them\n"
