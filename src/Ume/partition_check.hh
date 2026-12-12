@@ -53,11 +53,22 @@
   only the part of a ghost zone that touches points it already holds, so the
   ghost's point set is a subset of the source zone's -- a proper one whenever
   the zone straddles the cut.
+
+  ### Checking against the decomposition
+
+  Containment is weak where a ghost zone touches the rank at one point: every
+  zone around that point contains the ghost's coordinates.  A map that is out
+  of range leaves an entity without a signature, which passes, and a map the
+  signature does not use is not compared at all.  `check_decomposition` is
+  given the `Decomposition` as well as the serial mesh, so it knows each
+  entity's serial index and compares indices: every stored map, every ghost's
+  record and every position of every neighbor list, on every rank.
 */
 
 #ifndef UME_PARTITION_CHECK_HH
 #define UME_PARTITION_CHECK_HH 1
 
+#include "Ume/Decompose.hh"
 #include "Ume/SOA_Idx_Mesh.hh"
 #include <iosfwd>
 #include <span>
@@ -105,6 +116,30 @@ Check_Result check_partitions(std::span<SOA_Idx::Mesh const *const> ranks,
 Check_Result check_partitions(SOA_Idx::Mesh const &serial,
     std::span<SOA_Idx::Mesh const *const> ranks, std::ostream &os,
     Check_Options const &opts = {});
+
+//! Check that `ranks` are what `extract` makes of `serial` and `d`
+/*! `ranks[r]` must be rank `r`'s mesh, and the entity counts of `serial` and
+    of each rank those of `d`; if not, that is reported and nothing else is
+    run.  Then, by serial index:
+
+    - each rank's ghost zones, sides and corners are the ones its ghost depth
+      defines ("What a rank imports" in doc/partitioning.md), derived from
+      the serial mesh;
+    - every stored map, of every entity, is the serial entry renumbered into
+      the rank's local indices.  The target may be missing from the rank
+      only where `extract`'s import rule leaves it out: then `m:f>z1/z2` is
+      -1 and `m:s>s2` the side itself, both only under `Ghost_Depth::NONE`
+      (or, for a face, one that no side names), and a ghost side's `m:s>s5`
+      is -1 when its partner's face is not on the rank.  Anywhere else, and
+      for every other map, a missing target is a problem;
+    - every ghost's `src_pe`/`src_idx` names the rank that holds it and its
+      index there, and its `ghost_mask` is the serial mask;
+    - paired positions of `myCpys` and `mySrcs` are the same serial entity.
+
+    Of `opts`, only `max_reports` is read. */
+Check_Result check_decomposition(SOA_Idx::Mesh const &serial,
+    Decomposition const &d, std::span<SOA_Idx::Mesh const *const> ranks,
+    std::ostream &os, Check_Options const &opts = {});
 
 } // namespace Part
 } // namespace Ume

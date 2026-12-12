@@ -28,9 +28,9 @@
   `cpy_idx`/`src_pe`/`src_idx` are indexed by *ghost offset*, and
   `myCpys`/`mySrcs` carry the shared entities.
 
-  Ghost zones exist even though the shared-point gathscat is what makes the
-  kernels correct, because the audit requires each (face, edge) to have two
-  sides, each the other's `m:s>s2`, and without them a cut face has one.
+  Ghosts are part of the mesh structure, which operators beyond the two
+  kernels here use for complete stencils; `check_decomposition` checks them.
+  The kernels are correct without them; the audit fails (see `NONE`).
 
   ### Local index order
 

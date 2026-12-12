@@ -262,9 +262,12 @@ Signature Identity::operator()(int const kind, int const i) const {
 class Checker {
 public:
   Checker(Mesh const *serial, std::span<Mesh const *const> ranks,
-      std::ostream &os, Check_Options const &opts);
+      std::ostream &os, Check_Options const &opts,
+      Decomposition const *d = nullptr);
 
   Check_Result run();
+  //! What `check_decomposition` runs
+  Check_Result run_against_decomposition();
 
 private:
   void start(char const *const name) {
@@ -311,11 +314,21 @@ private:
   Comm::Neighbor const *counterpart(
       int const r, int const pe, int const k, bool const copies) const;
 
+  //! Call `fn(r, k, pe, j, li, lo)` for each paired position of each copy
+  //! list on rank `r` that `check_neighbors` accepts, until `enough()`
+  template <class Fn> void for_each_pair(Fn const &fn);
+
   bool ranks_line_up();
   void check_neighbors();
   void check_pairing();
   void check_ghosts();
   void check_reassembly();
+
+  bool sizes_match();
+  void check_ghost_sets();
+  void check_maps();
+  void check_ghost_records();
+  void check_pairing_by_index();
 
   //! Compare two instances of what should be one entity
   /*! `ghost` says the first is an imported fragment, compared by containment
@@ -340,13 +353,14 @@ private:
   std::ostream null_{nullptr};
   int const n_;
   std::vector<Identity> id_;
+  Decomposition const *d_;
 };
 
 Checker::Checker(Mesh const *const serial,
     std::span<Mesh const *const> const ranks, std::ostream &os,
-    Check_Options const &opts)
+    Check_Options const &opts, Decomposition const *const d)
     : serial_{serial}, ranks_{ranks}, os_{os}, opt_{opts},
-      n_{static_cast<int>(ranks.size())} {}
+      n_{static_cast<int>(ranks.size())}, d_{d} {}
 
 Comm::Neighbor const *Checker::counterpart(
     int const r, int const pe, int const k, bool const copies) const {
@@ -425,59 +439,63 @@ void Checker::check_neighbors() {
   finish();
 }
 
-void Checker::check_pairing() {
+template <class Fn> void Checker::for_each_pair(Fn const &fn) {
   /* Walking from the copy side visits each pair once.  `check_neighbors` has
      already established the pairing, so anything it rejected is skipped here
      rather than reported twice. */
-  for (int pass = 0; pass < 2; ++pass) {
-    start(pass == 0 ? "copies and sources agree on the comm type"
-                    : "paired copies and sources are the same entity");
-    for (int r = 0; r < n_ && !enough(); ++r)
-      for (int k = 0; k < NKINDS && !enough(); ++k) {
-        Entity const &e = entity(*ranks_[static_cast<std::size_t>(r)], k);
-        for (Comm::Neighbor const &nbr : e.myCpys) {
-          if (enough())
-            break;
-          if (!in(nbr.pe, n_) || nbr.pe == r)
-            continue;
-          Comm::Neighbor const *const other = counterpart(r, nbr.pe, k, true);
-          if (other == nullptr || other->elements.size() != nbr.elements.size())
-            continue;
-          Entity const &oe =
-              entity(*ranks_[static_cast<std::size_t>(nbr.pe)], k);
-          for (std::size_t j = 0; j < nbr.elements.size() && !enough(); ++j) {
-            int const li = nbr.elements[j], lo = other->elements[j];
-            if (!in(li, e.size()) || !in(lo, oe.size()))
-              continue;
-            if (pass == 0) {
-              int const t = e.comm_type[static_cast<std::size_t>(li)];
-              if (t != Entity::COPY && t != Entity::GHOST)
-                where(bad(), r, k, li) << " is a copy of rank " << nbr.pe
-                                       << " but its comm type is " << t << '\n';
-              /* Feeding a ghost does not make an entity a SOURCE: a rank
-                 that only ghosts its neighbors leaves its own entities
-                 INTERNAL.  What is never right is for a source to be
-                 somebody's copy. */
-              int const ot = oe.comm_type[static_cast<std::size_t>(lo)];
-              bool const ghosting = t == Entity::GHOST;
-              if (ghosting ? (ot == Entity::COPY || ot == Entity::GHOST)
-                           : ot != Entity::SOURCE)
-                where(bad(), nbr.pe, k, lo)
-                    << " sources a copy on rank " << r
-                    << " but its comm type is " << ot << '\n';
-              continue;
-            }
-            Signature const a = id_[static_cast<std::size_t>(r)](k, li);
-            Signature const b = id_[static_cast<std::size_t>(nbr.pe)](k, lo);
-            if (!agree(a, b, is_ghost(r, k, li)))
-              where(bad(), r, k, li)
-                  << ' ' << a << " is element " << j << " of its copy list for "
-                  << "rank " << nbr.pe << ", which offers " << kname(k) << ' '
-                  << lo << ' ' << b << '\n';
-          }
+  for (int r = 0; r < n_ && !enough(); ++r)
+    for (int k = 0; k < NKINDS && !enough(); ++k) {
+      Entity const &e = entity(*ranks_[static_cast<std::size_t>(r)], k);
+      for (Comm::Neighbor const &nbr : e.myCpys) {
+        if (enough())
+          break;
+        if (!in(nbr.pe, n_) || nbr.pe == r)
+          continue;
+        Comm::Neighbor const *const other = counterpart(r, nbr.pe, k, true);
+        if (other == nullptr || other->elements.size() != nbr.elements.size())
+          continue;
+        Entity const &oe = entity(*ranks_[static_cast<std::size_t>(nbr.pe)], k);
+        for (std::size_t j = 0; j < nbr.elements.size() && !enough(); ++j) {
+          int const li = nbr.elements[j], lo = other->elements[j];
+          if (in(li, e.size()) && in(lo, oe.size()))
+            fn(r, k, nbr.pe, j, li, lo);
         }
       }
-  }
+    }
+}
+
+void Checker::check_pairing() {
+  start("copies and sources agree on the comm type");
+  for_each_pair([this](int const r, int const k, int const pe, std::size_t,
+                    int const li, int const lo) {
+    int const t = entity(*ranks_[static_cast<std::size_t>(r)], k)
+                      .comm_type[static_cast<std::size_t>(li)];
+    if (t != Entity::COPY && t != Entity::GHOST)
+      where(bad(), r, k, li) << " is a copy of rank " << pe
+                             << " but its comm type is " << t << '\n';
+    /* Feeding a ghost does not make an entity a SOURCE: a rank that only
+       ghosts its neighbors leaves its own entities INTERNAL.  What is never
+       right is for a source to be somebody's copy. */
+    int const ot = entity(*ranks_[static_cast<std::size_t>(pe)], k)
+                       .comm_type[static_cast<std::size_t>(lo)];
+    bool const ghosting = t == Entity::GHOST;
+    if (ghosting ? (ot == Entity::COPY || ot == Entity::GHOST)
+                 : ot != Entity::SOURCE)
+      where(bad(), pe, k, lo) << " sources a copy on rank " << r
+                              << " but its comm type is " << ot << '\n';
+  });
+
+  start("paired copies and sources are the same entity");
+  for_each_pair([this](int const r, int const k, int const pe,
+                    std::size_t const j, int const li, int const lo) {
+    Signature const a = id_[static_cast<std::size_t>(r)](k, li);
+    Signature const b = id_[static_cast<std::size_t>(pe)](k, lo);
+    if (!agree(a, b, is_ghost(r, k, li)))
+      where(bad(), r, k, li)
+          << ' ' << a << " is element " << j << " of its copy list for "
+          << "rank " << pe << ", which offers " << kname(k) << ' ' << lo << ' '
+          << b << '\n';
+  });
   finish();
 }
 
@@ -619,6 +637,314 @@ void Checker::check_reassembly() {
   finish();
 }
 
+//! Where a map's serial target may be missing from the rank, and what then
+enum class Absent {
+  //! Nowhere
+  FAILS,
+  //! -1, without ghosts or on a face no serial side names
+  NO_ZONE,
+  //! The side itself, without ghosts
+  ITSELF,
+  //! -1, on a ghost side whose partner's face is not on the rank
+  NO_PARTNER
+};
+
+//! One stored map: whose it is, what it names, and its rule for `Absent`
+struct Map_Rule {
+  int kind;
+  char const *name;
+  int target;
+  Absent absent;
+};
+
+/*! Every stored map.  Where `extract` cannot resolve one it writes -1 (the
+    side itself for `m:s>s2`), and the import rule says where that may
+    happen: every zone across a face a rank holds is there, real or ghost,
+    unless there are no ghosts, so `m:f>z1/z2` and `m:s>s2` resolve; a
+    (zone, face) ring of sides is imported whole, so `m:s>s3/s4` resolve;
+    and a ghost zone's sides come only on faces the rank holds, so a ghost
+    side's `m:s>s5` partner is missing exactly when its face is. */
+constexpr Map_Rule MAPS[]{{EDGE, "m:e>p1", POINT, Absent::FAILS},
+    {EDGE, "m:e>p2", POINT, Absent::FAILS},
+    {FACE, "m:f>z1", ZONE, Absent::NO_ZONE},
+    {FACE, "m:f>z2", ZONE, Absent::NO_ZONE},
+    {CORNER, "m:c>p", POINT, Absent::FAILS},
+    {CORNER, "m:c>z", ZONE, Absent::FAILS},
+    {SIDE, "m:s>z", ZONE, Absent::FAILS}, {SIDE, "m:s>f", FACE, Absent::FAILS},
+    {SIDE, "m:s>e", EDGE, Absent::FAILS},
+    {SIDE, "m:s>p1", POINT, Absent::FAILS},
+    {SIDE, "m:s>p2", POINT, Absent::FAILS},
+    {SIDE, "m:s>c1", CORNER, Absent::FAILS},
+    {SIDE, "m:s>c2", CORNER, Absent::FAILS},
+    {SIDE, "m:s>s2", SIDE, Absent::ITSELF},
+    {SIDE, "m:s>s3", SIDE, Absent::FAILS},
+    {SIDE, "m:s>s4", SIDE, Absent::FAILS},
+    {SIDE, "m:s>s5", SIDE, Absent::NO_PARTNER},
+    {IOTA, "m:a>z", ZONE, Absent::FAILS}, {IOTA, "m:a>f", FACE, Absent::FAILS},
+    {IOTA, "m:a>p", POINT, Absent::FAILS}, {IOTA, "m:a>e", EDGE, Absent::FAILS},
+    {IOTA, "m:a>s", SIDE, Absent::FAILS}};
+
+bool Checker::sizes_match() {
+  start("the ranks are the decomposition's");
+  if (d_->nparts != n_)
+    bad() << "the decomposition has " << d_->nparts << " parts, but " << n_
+          << " ranks were given\n";
+  else
+    for (int k = 0; k < NKINDS; ++k) {
+      Entity_Layout const &l = *d_->layouts()[static_cast<std::size_t>(k)];
+      if (entity(*serial_, k).size() != l.nglobal())
+        bad() << "the serial mesh has " << entity(*serial_, k).size() << ' '
+              << kname(k) << "s, the decomposition " << l.nglobal() << '\n';
+      for (int r = 0; r < n_; ++r) {
+        Entity const &e = entity(*ranks_[static_cast<std::size_t>(r)], k);
+        if (e.local_size() != l.local_size(r) ||
+            e.ghost_local_size() != l.ghost_local_size(r))
+          bad() << "rank " << r << " has " << e.local_size() << '+'
+                << e.ghost_local_size() << ' ' << kname(k)
+                << "s, the decomposition " << l.local_size(r) << '+'
+                << l.ghost_local_size(r) << '\n';
+      }
+    }
+  bool const ok = hits_ == 0;
+  finish();
+  return ok;
+}
+
+void Checker::check_ghost_sets() {
+  /* "What a rank imports" in doc/partitioning.md: every zone sharing a face
+     (point depth: a point) with a local zone, none without ghosts; with each,
+     its sides on the faces and its corners at the points this rank holds.
+     As build_decomposition does, only real zones count: a boundary zone is on
+     the rank of the real zone behind its one face, and is never a ghost. */
+  start("ghosts are the ones the ghost depth defines");
+  Mesh const &m = *serial_;
+  int const nz = m.zones.size(), ns = m.sides.size(), nc = m.corners.size();
+  INTV const &s2z = m.ds->caccess_intv("m:s>z");
+  INTV const &s2f = m.ds->caccess_intv("m:s>f");
+  INTV const &c2z = m.ds->caccess_intv("m:c>z");
+  INTV const &c2p = m.ds->caccess_intv("m:c>p");
+  auto at = [](INTV const &v, int const i) {
+    return v[static_cast<std::size_t>(i)];
+  };
+  auto rank_of = [&](int const z) {
+    return in(z, nz) && m.zones.mask[static_cast<std::size_t>(z)] >= 1
+        ? d_->z2r[static_cast<std::size_t>(z)]
+        : -1;
+  };
+  auto side_kept = [&](int const s) {
+    return m.sides.mask[static_cast<std::size_t>(s)] != 0;
+  };
+  auto corner_kept = [&](int const c) {
+    return m.corners.mask[static_cast<std::size_t>(c)] != 0;
+  };
+
+  //! (rank, serial index), sorted: the ghosts each rank should have
+  using Pairs = std::vector<std::pair<int, int>>;
+  Pairs zones, sides, corners;
+  //! Every real zone of `zs` is a ghost of every other rank in `zs`
+  auto across = [&](std::span<int const> const zs) {
+    for (int const a : zs)
+      for (int const b : zs)
+        if (rank_of(a) != rank_of(b))
+          zones.emplace_back(rank_of(a), b);
+  };
+  auto real_zone_of = [&](INTV const &e2z, auto const &kept) {
+    return
+        [&, kept](int const e) { return kept(e) && rank_of(at(e2z, e)) >= 0; };
+  };
+  auto zone_of = [&](INTV const &e2z) {
+    return [&e2z, &at](int const e) { return at(e2z, e); };
+  };
+  switch (d_->opt.ghosts) {
+  case Ghost_Depth::NONE:
+    break;
+  case Ghost_Depth::FACE_ADJACENT: {
+    CSR const on_face = build_csr(d_->faces.nglobal(), ns, zone_of(s2f),
+        real_zone_of(s2z, side_kept), zone_of(s2z));
+    for (int f = 0; f < on_face.nrows(); ++f)
+      across(on_face[f]);
+    break;
+  }
+  case Ghost_Depth::POINT_ADJACENT: {
+    CSR const at_point = build_csr(d_->points.nglobal(), nc, zone_of(c2p),
+        real_zone_of(c2z, corner_kept), zone_of(c2z));
+    for (int p = 0; p < at_point.nrows(); ++p)
+      across(at_point[p]);
+    break;
+  }
+  }
+  auto sort_unique = [](Pairs &v) {
+    std::ranges::sort(v);
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+  };
+  sort_unique(zones);
+
+  CSR const zone_sides = build_csr(nz, ns, zone_of(s2z), side_kept);
+  CSR const zone_corners = build_csr(nz, nc, zone_of(c2z), corner_kept);
+  for (auto const &[r, z] : zones) {
+    for (int const s : zone_sides[z])
+      if (d_->faces.local_index(r, at(s2f, s)) >= 0)
+        sides.emplace_back(r, s);
+    for (int const c : zone_corners[z])
+      if (d_->points.local_index(r, at(c2p, c)) >= 0)
+        corners.emplace_back(r, c);
+  }
+  sort_unique(sides);
+  sort_unique(corners);
+
+  /* Walk each rank's ghosts in the layout, ascending, against the rule's. */
+  for (auto const &[k, want] : {std::pair{ZONE, &zones},
+           std::pair{SIDE, &sides}, std::pair{CORNER, &corners}}) {
+    Entity_Layout const &l = *d_->layouts()[static_cast<std::size_t>(k)];
+    auto w = want->begin();
+    for (int r = 0; r < n_ && !enough(); ++r) {
+      std::span<int const> const have{
+          l.ggid.data() + l.gstart[static_cast<std::size_t>(r)],
+          static_cast<std::size_t>(l.ghost_local_size(r))};
+      auto h = have.begin();
+      while ((h != have.end() || (w != want->end() && w->first == r)) &&
+          !enough()) {
+        bool const more = w != want->end() && w->first == r;
+        if (h != have.end() && (!more || *h < w->second)) {
+          bad() << "rank " << r << " has ghost " << kname(k) << " (serial "
+                << *h << "), which the ghost depth does not give it\n";
+          ++h;
+        } else if (h == have.end() || w->second < *h) {
+          bad() << "rank " << r << " lacks ghost " << kname(k) << " (serial "
+                << w->second << "), which the ghost depth gives it\n";
+          ++w;
+        } else {
+          ++h;
+          ++w;
+        }
+      }
+      while (w != want->end() && w->first == r)
+        ++w;
+    }
+  }
+  finish();
+}
+
+void Checker::check_maps() {
+  start("stored maps are the serial mesh's, renumbered");
+  auto const layouts = d_->layouts();
+  bool const ghosts = d_->opt.ghosts != Ghost_Depth::NONE;
+  INTV const &s2f = serial_->ds->caccess_intv("m:s>f");
+  std::vector<char> named(static_cast<std::size_t>(d_->faces.nglobal()), 0);
+  for (int s = 0; s < serial_->sides.size(); ++s)
+    if (serial_->sides.mask[static_cast<std::size_t>(s)] != 0 &&
+        in(s2f[static_cast<std::size_t>(s)], d_->faces.nglobal()))
+      named[static_cast<std::size_t>(s2f[static_cast<std::size_t>(s)])] = 1;
+
+  for (Map_Rule const &m : MAPS) {
+    if (m.kind == IOTA && serial_->iotas.size() == 0)
+      continue;
+    Entity_Layout const &from = *layouts[static_cast<std::size_t>(m.kind)];
+    Entity_Layout const &to = *layouts[static_cast<std::size_t>(m.target)];
+    INTV const &whole = serial_->ds->caccess_intv(m.name);
+    for (int r = 0; r < n_ && !enough(); ++r) {
+      INTV const &part =
+          ranks_[static_cast<std::size_t>(r)]->ds->caccess_intv(m.name);
+      for (int l = 0; l < from.size(r) && !enough(); ++l) {
+        int const g = from.global_index(r, l);
+        int const sg = whole[static_cast<std::size_t>(g)];
+        bool const target = in(sg, to.nglobal());
+        int want = target ? to.local_index(r, sg) : -1;
+        if (want < 0) {
+          /* A serial entry with no target is carried as extract writes it. */
+          bool allowed = !target && m.absent != Absent::FAILS;
+          if (target)
+            switch (m.absent) {
+            case Absent::FAILS:
+              break;
+            case Absent::NO_ZONE:
+              allowed = !ghosts || !named[static_cast<std::size_t>(g)];
+              break;
+            case Absent::ITSELF:
+              allowed = !ghosts;
+              break;
+            case Absent::NO_PARTNER:
+              allowed = l >= from.local_size(r) &&
+                  d_->faces.local_index(r, s2f[static_cast<std::size_t>(sg)]) <
+                      0;
+              break;
+            }
+          if (!allowed) {
+            where(bad(), r, m.kind, l)
+                << " (serial " << g << ") has " << m.name << ' ' << sg
+                << " in the serial mesh, which is not on this rank\n";
+            continue;
+          }
+          want = m.absent == Absent::ITSELF ? l : -1;
+        }
+        int const have = part[static_cast<std::size_t>(l)];
+        if (have != want)
+          where(bad(), r, m.kind, l)
+              << " (serial " << g << ") has " << m.name << ' ' << have
+              << ", where serial " << sg << " gives " << want << '\n';
+      }
+    }
+  }
+  finish();
+}
+
+void Checker::check_ghost_records() {
+  start("ghost records name the serial entity's rank, index and mask");
+  for (int r = 0; r < n_ && !enough(); ++r)
+    for (int k = 0; k < NKINDS && !enough(); ++k) {
+      Entity const &e = entity(*ranks_[static_cast<std::size_t>(r)], k);
+      Entity const &se = entity(*serial_, k);
+      Entity_Layout const &l = *d_->layouts()[static_cast<std::size_t>(k)];
+      std::size_t const nrec = e.cpy_idx.size();
+      if (e.src_pe.size() != nrec || e.src_idx.size() != nrec ||
+          e.ghost_mask.size() != nrec)
+        continue; // mesh_audit's "communication array lengths"
+      for (std::size_t i = 0; i < nrec && !enough(); ++i) {
+        int const gl = e.cpy_idx[i];
+        if (gl < e.local_size() || gl >= e.size())
+          continue; // not a ghost's record; check_ghosts counts them
+        int const g = l.global_index(r, gl);
+        int const pe = l.owner[static_cast<std::size_t>(g)];
+        int const si = pe >= 0 ? l.local_index(pe, g) : -1;
+        int const mask = se.mask[static_cast<std::size_t>(g)];
+        if (e.src_pe[i] != pe || e.src_idx[i] != si || e.ghost_mask[i] != mask)
+          where(bad(), r, k, gl)
+              << " (serial " << g << ") has source " << e.src_pe[i] << ':'
+              << e.src_idx[i] << " and ghost_mask " << e.ghost_mask[i]
+              << ", where the decomposition gives " << pe << ':' << si
+              << " and the serial mesh " << mask << '\n';
+      }
+    }
+  finish();
+}
+
+void Checker::check_pairing_by_index() {
+  start("paired copies and sources are the same serial entity");
+  auto const layouts = d_->layouts();
+  for_each_pair([&](int const r, int const k, int const pe, std::size_t const j,
+                    int const li, int const lo) {
+    Entity_Layout const &l = *layouts[static_cast<std::size_t>(k)];
+    int const a = l.global_index(r, li), b = l.global_index(pe, lo);
+    if (a != b)
+      where(bad(), r, k, li)
+          << " (serial " << a << ") is element " << j
+          << " of its copy list for rank " << pe << ", which offers "
+          << kname(k) << ' ' << lo << " (serial " << b << ")\n";
+  });
+  finish();
+}
+
+Check_Result Checker::run_against_decomposition() {
+  if (!ranks_line_up() || !sizes_match())
+    return res_;
+  check_ghost_sets();
+  check_maps();
+  check_ghost_records();
+  check_pairing_by_index();
+  finish();
+  return res_;
+}
+
 Check_Result Checker::run() {
   if (!ranks_line_up())
     return res_;
@@ -650,6 +976,12 @@ Check_Result check_partitions(Mesh const &serial,
     std::span<Mesh const *const> const ranks, std::ostream &os,
     Check_Options const &opts) {
   return Checker{&serial, ranks, os, opts}.run();
+}
+
+Check_Result check_decomposition(Mesh const &serial, Decomposition const &d,
+    std::span<Mesh const *const> const ranks, std::ostream &os,
+    Check_Options const &opts) {
+  return Checker{&serial, ranks, os, opts, &d}.run_against_decomposition();
 }
 
 } // namespace Part

@@ -1633,17 +1633,19 @@ long lonely_facets(Mesh const &mesh, Part::Decomposition const &d) {
 
 //! Check that rank `r`'s `m:s>s3`/`m:s>s4` name their serial partners
 /*! A rank holds a (zone, face) ring whole or not at all, so both partners
-    are always there. */
+    are always there: a missing one must fail, not match -1 with -1. */
 void check_rings(
     Mesh const &mesh, Part::Decomposition const &d, int r, Mesh const &part) {
   for (char const *name : {"m:s>s3", "m:s>s4"}) {
     INFO(name);
     auto const &src = mesh.ds->caccess_intv(name);
     auto const &dst = part.ds->caccess_intv(name);
-    for (int s = 0; s < part.sides.size(); ++s)
-      CHECK(dst[static_cast<std::size_t>(s)] ==
-          d.sides.local_index(
-              r, src[static_cast<std::size_t>(d.sides.global_index(r, s))]));
+    for (int s = 0; s < part.sides.size(); ++s) {
+      int const partner = d.sides.local_index(
+          r, src[static_cast<std::size_t>(d.sides.global_index(r, s))]);
+      CHECK(partner >= 0);
+      CHECK(dst[static_cast<std::size_t>(s)] == partner);
+    }
   }
 }
 
@@ -2066,10 +2068,13 @@ std::vector<Mesh const *> view(
 //! purpose
 struct Split {
   Mesh mesh;
+  Part::Decomposition d;
   std::vector<std::unique_ptr<Mesh>> parts;
-  Split() {
-    Case const c{mixed_spec(), "slab-x", 3};
-    Part::Decomposition const d = decompose(mesh, c);
+  explicit Split(
+      Part::Ghost_Depth const ghosts = Part::Ghost_Depth::FACE_ADJACENT) {
+    Part::Decompose_Options dopt;
+    dopt.ghosts = ghosts;
+    d = decompose(mesh, Case{mixed_spec(), "slab-x", 3}, dopt);
     parts = extract_all(mesh, d);
   }
   //! Run the checks, leaving what they said in `last_report` for the caller
@@ -2077,6 +2082,14 @@ struct Split {
     std::ostringstream report;
     Part::Check_Result const res =
         Part::check_partitions(mesh, view(parts), report);
+    last_report = report.str();
+    return res;
+  }
+  //! The same for `check_decomposition`
+  Part::Check_Result check_by_index() const {
+    std::ostringstream report;
+    Part::Check_Result const res =
+        Part::check_decomposition(mesh, d, view(parts), report);
     last_report = report.str();
     return res;
   }
@@ -2096,10 +2109,14 @@ TEST_CASE("check: the ranks of a decomposition agree with each other",
     std::ostringstream report;
     Part::Check_Result const res =
         Part::check_partitions(mesh, view(parts), report);
+    Part::Check_Result const exact =
+        Part::check_decomposition(mesh, d, view(parts), report);
     INFO(report.str());
     CHECK(res.ok());
     CHECK(res.problems == 0);
     CHECK(res.checks > 0);
+    CHECK(exact.ok());
+    CHECK(exact.checks > 0);
   }
 }
 
@@ -2431,6 +2448,341 @@ TEST_CASE("check: two sides on one edge are told apart", "[partition]") {
   INFO(s.last_report);
   CHECK(!res.ok());
   CHECK(res.failed_checks == 1);
+}
+
+namespace {
+
+//! `part`'s ghost zones that touch it at one point, keyed by that point
+/*! Under `POINT_ADJACENT` such a zone brings one corner, so its coordinates
+    are that point's, which every zone around the point contains. */
+std::map<int, std::vector<int>> one_point_ghost_zones(Mesh const &part) {
+  auto const &c2z = part.ds->caccess_intv("m:c>z");
+  auto const &c2p = part.ds->caccess_intv("m:c>p");
+  std::map<int, std::vector<int>> points_of;
+  for (int c = part.corners.local_size(); c < part.corners.size(); ++c)
+    points_of[c2z[static_cast<std::size_t>(c)]].push_back(
+        c2p[static_cast<std::size_t>(c)]);
+  std::map<int, std::vector<int>> by_point;
+  for (auto const &[z, points] : points_of)
+    if (points.size() == 1)
+      by_point[points.front()].push_back(z);
+  return by_point;
+}
+
+//! Check that only `check_decomposition` sees what was done to `s`
+void only_by_index(Split const &s, char const *const check_name) {
+  for (auto const &part : s.parts) {
+    std::ostringstream audit;
+    bool const ok = SOA_Idx::audit(*part, audit, SOA_Idx::Audit_Options{}).ok();
+    INFO(audit.str());
+    CHECK(ok);
+  }
+  {
+    Part::Check_Result const coords = s.check();
+    INFO(s.last_report);
+    CHECK(coords.ok());
+  }
+  Part::Check_Result const res = s.check_by_index();
+  INFO(s.last_report);
+  CHECK(res.failed_checks == 1);
+  CHECK_THAT(s.last_report, Catch::Matchers::ContainsSubstring(check_name));
+}
+
+} // namespace
+
+TEST_CASE(
+    "check: every ghost depth is the serial mesh by index", "[partition]") {
+  /* FACE_ADJACENT is swept by "the ranks of a decomposition agree with each
+     other". */
+  for (auto const ghosts :
+      {Part::Ghost_Depth::NONE, Part::Ghost_Depth::POINT_ADJACENT})
+    for (Case const &c : cases()) {
+      INFO(c.describe() << ", ghost depth " << static_cast<int>(ghosts));
+      Mesh mesh;
+      Part::Decompose_Options dopt;
+      dopt.ghosts = ghosts;
+      Part::Decomposition const d = decompose(mesh, c, dopt);
+      auto const parts = extract_all(mesh, d);
+      std::ostringstream report;
+      Part::Check_Result const res =
+          Part::check_decomposition(mesh, d, view(parts), report);
+      INFO(report.str());
+      CHECK(res.ok());
+      CHECK(res.checks == 6);
+    }
+}
+
+namespace {
+
+//! Take ghost `i` of rank `r` out of `l`, as a broken import rule would
+void drop_ghost(Part::Entity_Layout &l, int const r, int const i) {
+  auto const at = static_cast<std::size_t>(r);
+  l.ggid.erase(l.ggid.begin() + l.gstart[at] + i);
+  for (std::size_t q = at + 1; q < l.gstart.size(); ++q)
+    l.gstart[q] -= 1;
+  l.index_holders();
+}
+
+//! Put serial entity `g` among rank `r`'s ghosts in `l`
+void add_ghost(Part::Entity_Layout &l, int const r, int const g) {
+  auto const at = static_cast<std::size_t>(r);
+  auto const lo = l.ggid.begin() + l.gstart[at];
+  auto const hi = l.ggid.begin() + l.gstart[at + 1];
+  l.ggid.insert(std::lower_bound(lo, hi, g), g);
+  for (std::size_t q = at + 1; q < l.gstart.size(); ++q)
+    l.gstart[q] += 1;
+  l.index_holders();
+}
+
+//! Take ghost zone `i` of rank `r` out of `d`, with its sides and corners
+void drop_ghost_zone(
+    Part::Decomposition &d, Mesh const &mesh, int const r, int const i) {
+  int const z = d.zones.global_index(r, d.zones.local_size(r) + i);
+  /* Last first, so the indices still to visit hold. */
+  for (auto const &[layout, name] :
+      {std::pair{&d.sides, "m:s>z"}, std::pair{&d.corners, "m:c>z"}}) {
+    auto const &e2z = mesh.ds->caccess_intv(name);
+    for (int j = layout->ghost_local_size(r) - 1; j >= 0; --j)
+      if (e2z[static_cast<std::size_t>(
+              layout->global_index(r, layout->local_size(r) + j))] == z)
+        drop_ghost(*layout, r, j);
+  }
+  drop_ghost(d.zones, r, i);
+}
+
+} // namespace
+
+TEST_CASE("check: a ghost ring with a side missing is caught", "[partition]") {
+  /* Every map that named the side now has nothing to name.  extract writes
+     the fallbacks, and only the import rule says they cannot occur here: its
+     partner's s2 names itself although there are ghosts, its ring's s3 and
+     s4 are -1, and its s5 partner, a ghost on a face the rank holds, has
+     s5 -1. */
+  Split s{Part::Ghost_Depth::POINT_ADJACENT};
+  auto const &s2s5 = s.mesh.ds->caccess_intv("m:s>s5");
+  int r{0}, victim{-1};
+  for (; r < s.d.nparts && victim < 0; ++r) {
+    int const nl = s.d.sides.local_size(r);
+    for (int i = 0; i < s.d.sides.ghost_local_size(r) && victim < 0; ++i) {
+      int const p5 =
+          s2s5[static_cast<std::size_t>(s.d.sides.global_index(r, nl + i))];
+      if (p5 >= 0 && s.d.sides.local_index(r, p5) >= nl)
+        victim = i;
+    }
+  }
+  REQUIRE(victim >= 0);
+  drop_ghost(s.d.sides, r - 1, victim);
+  s.parts = extract_all(s.mesh, s.d);
+
+  std::ostringstream audit;
+  CHECK_FALSE(SOA_Idx::audit(*s.parts[static_cast<std::size_t>(r - 1)], audit,
+      SOA_Idx::Audit_Options{})
+          .ok());
+  {
+    Part::Check_Result const coords = s.check();
+    INFO(s.last_report);
+    CHECK(coords.ok());
+  }
+  Part::Check_Result const res = s.check_by_index();
+  INFO(s.last_report);
+  CHECK(res.failed_checks == 2);
+  for (char const *name : {"lacks ghost side", "has m:s>s2", "has m:s>s3",
+           "has m:s>s4", "has m:s>s5"})
+    CHECK_THAT(s.last_report, Catch::Matchers::ContainsSubstring(name));
+}
+
+TEST_CASE(
+    "check: a ghost zone missing across a cut face is caught", "[partition]") {
+  Split s;
+  REQUIRE(s.d.zones.ghost_local_size(0) > 0);
+  drop_ghost_zone(s.d, s.mesh, 0, 0);
+  s.parts = extract_all(s.mesh, s.d);
+
+  {
+    Part::Check_Result const coords = s.check();
+    INFO(s.last_report);
+    CHECK(coords.ok());
+  }
+  Part::Check_Result const res = s.check_by_index();
+  INFO(s.last_report);
+  CHECK(res.failed_checks == 2);
+  for (char const *name : {"lacks ghost zone", "has m:f>z"})
+    CHECK_THAT(s.last_report, Catch::Matchers::ContainsSubstring(name));
+}
+
+TEST_CASE("check: a ghost zone missing at a point is caught", "[partition]") {
+  /* A zone that touches the rank only at points brings corners and no side,
+     and its corners go with it, so no stored map on the rank names it. */
+  Split s{Part::Ghost_Depth::POINT_ADJACENT};
+  auto const &s2z = s.mesh.ds->caccess_intv("m:s>z");
+  int r{0}, victim{-1};
+  for (; r < s.d.nparts && victim < 0; ++r) {
+    std::set<int> with_sides;
+    for (int j = 0; j < s.d.sides.ghost_local_size(r); ++j)
+      with_sides.insert(s2z[static_cast<std::size_t>(
+          s.d.sides.global_index(r, s.d.sides.local_size(r) + j))]);
+    for (int i = 0; i < s.d.zones.ghost_local_size(r) && victim < 0; ++i)
+      if (!with_sides.contains(
+              s.d.zones.global_index(r, s.d.zones.local_size(r) + i)))
+        victim = i;
+  }
+  REQUIRE(victim >= 0);
+  drop_ghost_zone(s.d, s.mesh, r - 1, victim);
+  s.parts = extract_all(s.mesh, s.d);
+  only_by_index(s, "lacks ghost zone");
+}
+
+TEST_CASE("check: an extra ghost zone is caught", "[partition]") {
+  /* A real zone that rank 0 neither owns nor ghosts, added alone: no corner
+     or side comes with it. */
+  Split s;
+  int extra{-1};
+  for (int z = 0; z < s.mesh.zones.size() && extra < 0; ++z)
+    if (s.mesh.zones.mask[static_cast<std::size_t>(z)] >= 1 &&
+        s.d.zones.local_index(0, z) < 0)
+      extra = z;
+  REQUIRE(extra >= 0);
+  add_ghost(s.d.zones, 0, extra);
+  s.parts = extract_all(s.mesh, s.d);
+  only_by_index(s, "has ghost zone");
+}
+
+TEST_CASE("check: a ghost's map that only the serial mesh vouches for",
+    "[partition]") {
+  /* Each of these passes mesh_audit, which follows no ghost side's s3, s4,
+     s5 or c1/c2 and allows a ghost corner's m:c>z to dangle, and the
+     coordinate comparison, which cannot place an entity with an out-of-range
+     map and so lets it pass. */
+  Split s;
+  Mesh &part = *s.parts.front();
+  auto const side = static_cast<std::size_t>(part.sides.local_size());
+  auto const corner = static_cast<std::size_t>(part.corners.local_size());
+  REQUIRE(side < static_cast<std::size_t>(part.sides.size()));
+  REQUIRE(corner < static_cast<std::size_t>(part.corners.size()));
+  auto map = [&part](char const *name) -> auto & {
+    return part.ds->access_intv(name);
+  };
+  int const nsides = part.sides.size();
+
+  SECTION("m:s>s3 names the next side") {
+    map("m:s>s3")[side] = (map("m:s>s3")[side] + 1) % nsides;
+  }
+  SECTION("m:s>s4 names the next side") {
+    map("m:s>s4")[side] = (map("m:s>s4")[side] + 1) % nsides;
+  }
+  SECTION("m:s>s5 names a side where it has no partner, or none") {
+    map("m:s>s5")[side] = map("m:s>s5")[side] < 0 ? 0 : -1;
+  }
+  SECTION("m:s>c1 names the next corner") {
+    map("m:s>c1")[side] = (map("m:s>c1")[side] + 1) % part.corners.size();
+  }
+  SECTION("m:s>p1 is out of range") {
+    map("m:s>p1")[side] = part.points.size();
+  }
+  SECTION("m:s>z is out of range") { map("m:s>z")[side] = part.zones.size(); }
+  SECTION("m:c>z is out of range") { map("m:c>z")[corner] = part.zones.size(); }
+  SECTION("m:f>z1/z2 names another ghost zone") {
+    int const nl = part.zones.local_size(), n = part.zones.size();
+    bool moved{false};
+    for (char const *name : {"m:f>z1", "m:f>z2"})
+      for (int &z : map(name))
+        if (!moved && z >= nl) {
+          z = nl + (z - nl + 1) % (n - nl);
+          moved = true;
+        }
+    REQUIRE(moved);
+  }
+
+  only_by_index(s, "stored maps are the serial mesh's");
+}
+
+TEST_CASE("check: a ghost_mask that is not the serial mask is caught",
+    "[partition]") {
+  /* check_ghosts asks only whether it is zero, as the reference meshes
+     allow. */
+  Split s;
+  auto &zones = s.parts.front()->zones;
+  REQUIRE(!zones.ghost_mask.empty());
+  REQUIRE(zones.ghost_mask[0] != 0);
+  zones.ghost_mask[0] = -zones.ghost_mask[0];
+  only_by_index(s, "ghost records name");
+}
+
+TEST_CASE("check: a point ghost sourced by another zone at its point is caught",
+    "[partition]") {
+  Split s{Part::Ghost_Depth::POINT_ADJACENT};
+  bool moved{false};
+  for (int r = 0; r < s.d.nparts && !moved; ++r) {
+    Mesh &part = *s.parts[static_cast<std::size_t>(r)];
+    for (auto const &[p, zs] : one_point_ghost_zones(part)) {
+      auto const i =
+          static_cast<std::size_t>(zs.front() - part.zones.local_size());
+      int const pe = part.zones.src_pe[i];
+      Mesh const &there = *s.parts[static_cast<std::size_t>(pe)];
+      int const lp = s.d.points.local_index(pe, s.d.points.global_index(r, p));
+      auto const &c2p = there.ds->caccess_intv("m:c>p");
+      auto const &c2z = there.ds->caccess_intv("m:c>z");
+      for (int c = 0; c < there.corners.local_size() && !moved; ++c) {
+        int const z = c2z[static_cast<std::size_t>(c)];
+        if (c2p[static_cast<std::size_t>(c)] == lp &&
+            z != part.zones.src_idx[i] && z < there.zones.local_size()) {
+          part.zones.src_idx[i] = z;
+          moved = true;
+        }
+      }
+      if (moved)
+        break;
+    }
+  }
+  REQUIRE(moved);
+  only_by_index(s, "ghost records name");
+}
+
+TEST_CASE("check: two point ghosts swapped in a copy list are caught",
+    "[partition]") {
+  /* The permutation that check_pairing exists to catch, between two ghosts
+     whose coordinates are the same one point. */
+  Split s{Part::Ghost_Depth::POINT_ADJACENT};
+  bool swapped{false};
+  for (auto const &part : s.parts) {
+    std::map<int, int> point_of;
+    for (auto const &[p, zs] : one_point_ghost_zones(*part))
+      for (int const z : zs)
+        point_of[z] = p;
+    for (auto &nbr : part->zones.myCpys) {
+      std::map<int, std::size_t> seen; // point -> position in the list
+      for (std::size_t j = 0; j < nbr.elements.size() && !swapped; ++j) {
+        auto const it = point_of.find(nbr.elements[j]);
+        if (it == point_of.end())
+          continue;
+        auto const [prev, fresh] = seen.emplace(it->second, j);
+        if (!fresh) {
+          std::swap(nbr.elements[prev->second], nbr.elements[j]);
+          swapped = true;
+        }
+      }
+    }
+    if (swapped)
+      break;
+  }
+  REQUIRE(swapped);
+  only_by_index(s, "same serial entity");
+}
+
+TEST_CASE(
+    "check: ranks of another decomposition are told apart", "[partition]") {
+  Split s;
+  Mesh other;
+  Part::Decomposition const d =
+      decompose(other, Case{mixed_spec(), "slab-y", 3});
+  std::ostringstream report;
+  Part::Check_Result const res =
+      Part::check_decomposition(s.mesh, d, view(s.parts), report);
+  INFO(report.str());
+  CHECK(res.failed_checks == 1);
+  CHECK(res.checks == 2);
+  CHECK_THAT(report.str(),
+      Catch::Matchers::ContainsSubstring("the ranks are the decomposition's"));
 }
 
 /* -------------------------------- metrics --------------------------------- */

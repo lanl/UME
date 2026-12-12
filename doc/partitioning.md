@@ -86,7 +86,8 @@ ume_partition [options] --ranks N <input.ume> <output-base>
   --comm-matrix FILE   Write the rank-to-rank element counts to FILE
   --global-ids         Also write <output-base>.NNNNN.gid
   --audit              Run mesh_audit on each partition before writing
-  --check              Check the partitions against each other afterwards
+  --check              Check the partitions against each other and against
+                       the serial mesh afterwards
   --no-write           Do everything except write the files
 ```
 
@@ -170,23 +171,23 @@ One consequence: a shared point that a rank holds but does not source is a COPY
 below `local_size()` and is not a ghost, so `owner[g] != r` does not mean
 "ghost on r".
 
-### Why ghost zones exist
+### The ghost layer
 
-The kernels do not need them for correctness.  `gradzatz` accumulates over
-corners with `cmask >= 1` and then does `points.gathscat(SUM, ...)`, so if
-ranks A and B each own some zones around point *p*, each contributes its own
-corners and the SUM reproduces the serial value exactly.
+The ghost layer is part of the mesh structure, and operators beyond the two
+kernels here rely on it for complete stencils.  `ume_partition --check` holds
+every ghost to the serial mesh.
 
-The audit is what needs the layer: each (face, edge) must have two sides, each
-the other's `m:s>s2`, and without ghosts a cut face has one.  The layer must in
-turn pass `Auditor::ranges`, which requires every corner, ghosts included, to
-have `m:c>p` in range and `m:c>z >= 0`.
+The kernels here are correct without it: `gradzatz` sums over corners with
+`cmask >= 1`, then does `points.gathscat(SUM, ...)`.  The audit fails without
+it: each (face, edge) must have two sides, each the other's `m:s>s2`, and a
+cut face has one.  `Auditor::ranges` requires every corner, ghosts included,
+to have `m:c>p` in range and `m:c>z >= 0`.
 
 `--ghosts none` turns the layer off, as a diagnostic.  A cut side is then its
 own `m:s>s2`, because `calc_face_area` reads `side_type(s2)` unchecked; any
-other side map `extract` cannot resolve becomes -1.  Each face a rank computes
-still gets its full area, the audit reports "side N is its own s2", and the
-tests use it to show that the ghost layer is needed.
+other side map `extract` cannot resolve becomes -1.  The audit reports "side N
+is its own s2"; the tests show that a cut face keeps one side and that each
+face a rank computes still gets its full area.
 
 ### What a rank imports
 
@@ -545,10 +546,14 @@ and still wrong.
    `Comm::Buffers` packs and unpacks by position, so lists that agree in length
    and disagree in order silently permute the data on the wire.  Ghost sources
    are real.  And the ranks reassemble into the serial mesh with nothing lost
-   or double-counted.
+   or double-counted.  These identify an entity by its coordinates; then
+   `check_decomposition`, given the decomposition, compares every stored map,
+   ghost record and neighbor-list position with the serial mesh's by index,
+   and each rank's ghosts with the ones its ghost depth defines.
 3. `ume_serial --audit part.00000.ume ...` does both from an unrelated program
-   that reads the files back.  Handed a *partial* set, it says so and skips the
-   cross-rank check; it does not fail it.
+   that reads the files back, short of what needs the serial mesh: the
+   reassembly and `check_decomposition`.  Handed a *partial* set, it says so
+   and skips the cross-rank check; it does not fail it.
 4. The loopback transport runs every rank of a decomposition in one process and
    compares the partitioned gradient against the serial one.  It needs no MPI,
    no `mpiexec` and no files, so it runs in every build, over every method at

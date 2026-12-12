@@ -79,8 +79,9 @@ Options:
                        has nowhere to record that, and comparing a partitioned
                        run against a serial one needs it.
   --audit              Run mesh_audit on each partition before writing
-  --check              Check the partitions against each other afterwards.
-                       Unlike --audit, this holds every partition in memory.
+  --check              Check the partitions against each other and against
+                       the serial mesh afterwards.  Unlike --audit, this
+                       holds every partition in memory.
   --no-write           Do everything except write the files
   -h, --help           This message
 )";
@@ -463,16 +464,19 @@ int main(int argc, char *argv[]) {
         for (auto const &m : kept)
           ranks.push_back(m.get());
 
+        auto summarize = [&status](Part::Check_Result const &res) {
+          std::cout << "  " << res.checks - res.failed_checks << '/'
+                    << res.checks << " checks passed";
+          if (!res)
+            std::cout << ", " << res.problems << " problems";
+          std::cout << std::endl;
+          if (!res)
+            status = 5;
+        };
         std::cout << "Cross-rank check\n";
-        Part::Check_Result const res =
-            Part::check_partitions(mesh, ranks, std::cout);
-        std::cout << "  " << res.checks - res.failed_checks << '/' << res.checks
-                  << " checks passed";
-        if (!res)
-          std::cout << ", " << res.problems << " problems";
-        std::cout << std::endl;
-        if (!res)
-          status = 5;
+        summarize(Part::check_partitions(mesh, ranks, std::cout));
+        std::cout << "Check against the serial mesh, by serial index\n";
+        summarize(Part::check_decomposition(mesh, d, ranks, std::cout));
       }
     }();
   } catch (std::invalid_argument const &e) {
