@@ -327,9 +327,8 @@ template <Rank1DualView F> void read_bin(std::istream &is, F &data) {
      `len`; a failed read is an empty one. */
   if (!is)
     len = 0;
-  array_realloc(data, len);
+  auto const h = array_realloc_host(data, len);
   if (len > 0) {
-    auto const h = host_overwrite(data);
     is.read(reinterpret_cast<char *>(h.data()),
         static_cast<std::streamsize>(sizeof(T) * len));
   }
