@@ -171,11 +171,12 @@ bool Sides::VAR_side_surz::init_() const {
   auto const &px = caccess_vec3v("pcoord");
 
   auto const &smask{sides().mask};
-  auto &side_surz = mydata_vec3v();
-  side_surz.assign(sll, VEC3_T(0.0)); //
-
-  Kokkos::View<Vec3 *, HostSpace> h_side_surz_k(
-      side_surz.data(), side_surz.size());
+  auto &side_surz = mydata_vec3a();
+  /* Written by a kernel that runs on the host, which sets only the local
+     sides and leaves the ghosts to the scatter: sized and zeroed on the host
+     side.  The device side is brought up to date when a kernel next reads
+     it. */
+  auto const h_side_surz_k = Ume::array_realloc_host(side_surz, sll);
   Kokkos::View<const Vec3 *, HostSpace> h_fx(fx.data(), fx.size());
   Kokkos::View<const Vec3 *, HostSpace> h_px(px.data(), px.size());
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());

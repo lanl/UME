@@ -54,7 +54,7 @@ struct Sides : public Entity {
       side face. */
   class VAR_side_surz : public Entity_Field<Sides> {
   public:
-    explicit VAR_side_surz(Sides &s) : Entity_Field(Types::VEC3V, s) {}
+    explicit VAR_side_surz(Sides &s) : Entity_Field(Types::VEC3A, s) {}
 
   protected:
     bool init_() const override;

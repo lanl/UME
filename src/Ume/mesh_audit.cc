@@ -1002,7 +1002,7 @@ void Auditor::derived() {
 void Auditor::geometry() {
   auto const &pcoord = m_.ds->caccess_vec3v("pcoord");
   auto const &side_vol = m_.ds->caccess_dblv("side_vol");
-  auto const &side_surz = m_.ds->caccess_vec3v("side_surz");
+  auto const side_surz = host_read(m_.ds->caccess_vec3a("side_surz"));
   auto const corner_vol = host_read(m_.ds->caccess_dbla("corner_vol"));
   auto const csurf = host_read(m_.ds->caccess_vec3a("corner_csurf"));
   auto const point_norm = host_read(m_.ds->caccess_vec3a("point_norm"));

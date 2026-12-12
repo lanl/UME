@@ -827,7 +827,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
     size_t const s = first(mesh.sides.mask, [](short m) { return m >= 1; });
     Ume::host_write(mesh.ds->access_vec3a("point_norm"))(p) = Vec3(nan);
     Ume::host_write(mesh.ds->access_vec3a("corner_csurf"))(c) = Vec3(nan);
-    mesh.ds->access_vec3v("side_surz")[s] = Vec3(nan);
+    Ume::host_write(mesh.ds->access_vec3a("side_surz"))(s) = Vec3(nan);
 
     SOA_Idx::Audit_Options geometry_opts;
     geometry_opts.topology = false;

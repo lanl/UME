@@ -88,7 +88,7 @@ bool Points::VAR_point_norm::init_() const {
   auto const &s2s2{caccess_inta("m:s>s2")};
   auto const &s2p1{caccess_intv("m:s>p1")};
   auto const &s2p2{caccess_intv("m:s>p2")};
-  auto const &side_surz{caccess_vec3v("side_surz")};
+  auto const &side_surz{caccess_vec3a("side_surz")};
   auto const &smask{sides().mask};
   auto const &pmask{points().mask};
   auto &point_norm = mydata_vec3a();
@@ -97,8 +97,7 @@ bool Points::VAR_point_norm::init_() const {
      that runs on the host: sized and zeroed on the host side.  The device
      side is brought up to date when a kernel next reads it. */
   auto const h_point_norm_k = Ume::array_realloc_host(point_norm, pll);
-  Kokkos::View<const Vec3 *, HostSpace> h_side_surz(
-      side_surz.data(), side_surz.size());
+  auto const h_side_surz = Ume::host_read(side_surz);
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
   Kokkos::View<const int *, HostSpace> h_s2p2(s2p2.data(), s2p2.size());
   auto const h_s2s2 = Ume::host_read(s2s2);

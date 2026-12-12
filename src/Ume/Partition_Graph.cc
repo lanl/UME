@@ -16,6 +16,7 @@
 #include "Ume/Partition_Graph.hh"
 #include "Ume/CSR.hh"
 #include "Ume/VecN.hh"
+#include "Ume/array_types.hh"
 #include "Ume/index_map.hh"
 #include <algorithm>
 #include <cmath>
@@ -104,7 +105,7 @@ std::vector<double> face_areas(SOA_Idx::Mesh const &mesh) {
   int const sll = mesh.sides.size(), fll = mesh.faces.size();
   auto const &smask = mesh.sides.mask;
   auto const s2f = host_index_map(*mesh.ds, "m:s>f");
-  auto const &surz = mesh.ds->caccess_vec3v("side_surz");
+  auto const surz = host_read(mesh.ds->caccess_vec3a("side_surz"));
 
   std::vector<double> area(static_cast<std::size_t>(fll), 0.0);
   for (int s = 0; s < sll; ++s) {
