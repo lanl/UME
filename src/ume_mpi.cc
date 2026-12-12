@@ -82,7 +82,9 @@
 
 using Mesh = Ume::SOA_Idx::Mesh;
 using DBLV_T = typename Ume::DS_Types::DBLV_T;
+using DBLA_T = typename Ume::DS_Types::DBLA_T;
 using VEC3V_T = typename Ume::DS_Types::VEC3V_T;
+using VEC3A_T = typename Ume::DS_Types::VEC3A_T;
 using VEC3_T = typename Ume::DS_Types::VEC3_T;
 
 namespace {
@@ -302,7 +304,7 @@ bool read_zone_gids(std::string const &basename, int const mype,
 
 bool write_reference(std::string const &path, Mesh const &mesh,
     std::vector<int> const &zgid, Test_Field const field, int const spike,
-    VEC3V_T const &zgrad) {
+    VEC3A_T const &zgrad) {
   std::ofstream os(path);
   if (!os) {
     std::cerr << "Unable to open file \"" << path << "\" for writing."
@@ -327,8 +329,9 @@ bool write_reference(std::string const &path, Mesh const &mesh,
   /* At least the 17 significant digits a double needs to round-trip through
      decimal, so the reference is exact. */
   os << std::scientific << std::setprecision(17);
+  auto const h_zgrad = Ume::host_read(zgrad);
   for (int const z : real) {
-    VEC3_T const &g = zgrad[static_cast<std::size_t>(z)];
+    VEC3_T const &g = h_zgrad(z);
     os << zgid[static_cast<std::size_t>(z)] << ' ' << g[0] << ' ' << g[1] << ' '
        << g[2] << '\n';
   }
@@ -397,9 +400,10 @@ bool read_reference(std::string const &path, Reference &ref) {
     A zone is a mismatch unless its error is known to be within the tolerance,
     so a NaN gradient is one, and so is every zone if `tol` is a NaN. */
 int compare_reference(Reference const &ref, Mesh const &mesh,
-    std::vector<int> const &zgid, VEC3V_T const &zgrad, double const tol,
+    std::vector<int> const &zgid, VEC3A_T const &zgrad, double const tol,
     std::ostream &os) {
   double const allowed = tol * ref.scale;
+  auto const h_zgrad = Ume::host_read(zgrad);
   int bad = 0, checked = 0;
   double worst = 0.0;
 
@@ -415,16 +419,15 @@ int compare_reference(Reference const &ref, Mesh const &mesh,
       continue;
     }
     checked += 1;
-    double const err =
-        vectormag(zgrad[static_cast<std::size_t>(z)] - it->second);
+    double const err = vectormag(h_zgrad(z) - it->second);
     /* Both tests are written so that a NaN fails and sticks: std::max would
        drop it, and `err > allowed` is false for it. */
     if (std::isnan(err) || err > worst)
       worst = err;
     if (!(err <= allowed)) {
       os << "PE" << mesh.mype << " zone " << z << " (global " << gid
-         << "): " << zgrad[static_cast<std::size_t>(z)] << " vs. " << it->second
-         << ", off by " << err << '\n';
+         << "): " << h_zgrad(z) << " vs. " << it->second << ", off by " << err
+         << '\n';
       bad += 1;
     }
   }
@@ -437,7 +440,7 @@ int compare_reference(Reference const &ref, Mesh const &mesh,
 // Unused: its call in main is commented out.
 [[maybe_unused]] bool test_point_gathscat(Mesh &mesh);
 void report_stencil_diffs(Mesh const &mesh, int const &centered_zone_index,
-    VEC3V_T const &zgrad, VEC3V_T const &pgrad);
+    VEC3A_T const &zgrad, VEC3A_T const &pgrad);
 bool checksums_requested();
 template <class Field>
 void print_checksum(int const mype, char const *const name, Field const &field);
@@ -589,13 +592,14 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
   /* The spike is zero but in zone czi; quadratic sets every zone.  A ghost
    * of the spiked zone is left at zero: `gradzatz` reads the field only
    * through corners with `mask >= 1`, and a ghost zone has none. */
-  DBLV_T zfield(mesh.zones.size(), 0.0);
+  DBLA_T zfield("zfield", mesh.zones.size());
   if (czi >= 0)
-    zfield[czi] = 100000.0;
+    Ume::host_write(zfield)(czi) = 100000.0;
   if (field == Test_Field::QUADRATIC) {
     auto const &zcoord = mesh.ds->caccess_vec3v("zcoord");
-    for (std::size_t z = 0; z < zfield.size(); ++z)
-      zfield[z] = quadratic_field(zcoord[z]);
+    auto const h_zfield = Ume::host_overwrite(zfield);
+    for (std::size_t z = 0; z < h_zfield.extent(0); ++z)
+      h_zfield(z) = quadratic_field(zcoord[z]);
   }
 
   if (comm.pe() == 0)
@@ -605,7 +609,7 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
    * Here we run the computation once to initialize mesh structures
    * and time only the second run. We then run the same computations
    * using inverted connectivities. */
-  VEC3V_T pgrad, zgrad;
+  VEC3A_T pgrad("pgrad", 0), zgrad("zgrad", 0);
   Ume::Timer orig_time;
   Ume::gradzatz(mesh, zfield, zgrad, pgrad);
   orig_time.start();
@@ -614,7 +618,7 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
   }
   orig_time.stop();
 
-  VEC3V_T pgrad_invert, zgrad_invert;
+  VEC3A_T pgrad_invert("pgrad_invert", 0), zgrad_invert("zgrad_invert", 0);
   Ume::Timer invert_time;
   Ume::gradzatz_invert(mesh, zfield, zgrad_invert, pgrad_invert);
   invert_time.start();
@@ -806,22 +810,24 @@ bool test_point_gathscat(Mesh &mesh) {
    the other ranks' seeds reach this rank's gradients too, so the lines appear
    where the kernels are right. */
 void report_stencil_diffs(Mesh const &mesh, int const &centered_zone_index,
-    VEC3V_T const &zgrad, VEC3V_T const &pgrad) {
+    VEC3A_T const &zgrad, VEC3A_T const &pgrad) {
   auto const &kztyp = mesh.zones.mask;
   auto const &z2pz = mesh.ds->caccess_intrr("m:z>pz");
   auto const &z2p = mesh.ds->caccess_intrr("m:z>p");
   auto const &kptyp = mesh.points.mask;
+  auto const h_zgrad = Ume::host_read(zgrad);
+  auto const h_pgrad = Ume::host_read(pgrad);
   std::vector<int> grad_zones;
   for (int z = 0; z < mesh.zones.size(); ++z) {
     if (z == centered_zone_index || kztyp[z] < 1)
       continue;
-    if (zgrad[z] != 0.0)
+    if (h_zgrad(z) != 0.0)
       grad_zones.push_back(z);
   }
 
   std::vector<int> grad_points;
   for (int p = 0; p < mesh.points.size(); ++p) {
-    if (kptyp[p] > 0 && pgrad[p] != 0.0)
+    if (kptyp[p] > 0 && h_pgrad(p) != 0.0)
       grad_points.push_back(p);
   }
 

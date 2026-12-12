@@ -114,11 +114,11 @@ private:
 /*! `spiked` is a local zone index, or -1 on a rank that does not hold the
     zone being perturbed -- which still has to take the gradient, because its
     corners contribute to points that the spiked zone's rank owns. */
-VEC3V_T gradient_of_a_spike(Mesh &mesh, int const spiked) {
-  DBLV_T zfield(static_cast<std::size_t>(mesh.zones.size()), 0.0);
+VEC3A_T gradient_of_a_spike(Mesh &mesh, int const spiked) {
+  DBLA_T zfield("zfield", mesh.zones.size());
   if (spiked >= 0)
-    zfield[static_cast<std::size_t>(spiked)] = 100000.0;
-  VEC3V_T zgrad, pgrad;
+    Ume::host_write(zfield)(spiked) = 100000.0;
+  VEC3A_T zgrad("zgrad", 0), pgrad("pgrad", 0);
   Ume::gradzatz(mesh, zfield, zgrad, pgrad);
   return zgrad;
 }
@@ -325,14 +325,15 @@ TEST_CASE(
       std::vector<int> const interior = real_zones(ranks.serial);
       REQUIRE(!interior.empty());
       int const spiked = interior[interior.size() / 2];
-      VEC3V_T const want = gradient_of_a_spike(ranks.serial, spiked);
+      VEC3A_T const want = gradient_of_a_spike(ranks.serial, spiked);
+      auto const h_want = Ume::host_read(want);
 
       double scale = 0.0;
       for (int const z : interior)
-        scale = std::max(scale, vectormag(want[static_cast<std::size_t>(z)]));
+        scale = std::max(scale, vectormag(h_want(z)));
       REQUIRE(scale > 0.0);
 
-      std::vector<VEC3V_T> got(static_cast<std::size_t>(nparts));
+      std::vector<VEC3A_T> got(static_cast<std::size_t>(nparts));
       ranks.group.run([&](int const r) {
         Mesh &mesh = ranks[r];
         int local = -1;
@@ -351,12 +352,10 @@ TEST_CASE(
       int compared = 0;
       for (int r = 0; r < nparts; ++r) {
         Mesh const &mesh = ranks[r];
-        VEC3V_T const &mine = got[static_cast<std::size_t>(r)];
+        auto const mine = Ume::host_read(got[static_cast<std::size_t>(r)]);
         for (int const z : real_zones(mesh)) {
           int const g = ranks.d.zones.global_index(r, z);
-          worst = std::max(worst,
-              vectormag(mine[static_cast<std::size_t>(z)] -
-                  want[static_cast<std::size_t>(g)]));
+          worst = std::max(worst, vectormag(mine(z) - h_want(g)));
           compared += 1;
         }
       }

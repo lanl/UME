@@ -310,23 +310,41 @@ TEST_CASE("brick: survives a write/read round trip", "[brick]") {
 }
 
 TEST_CASE("brick: gradient of a constant field vanishes", "[brick][gradient]") {
+  int controlled{0};
   for (auto const &spec : sweep()) {
     INFO(describe(spec));
     Mesh mesh;
     Ume::attach_serial_transport(mesh);
     Brick::build(spec, mesh);
 
-    DS_Types::DBLV_T zone_field(static_cast<size_t>(mesh.zones.size()), 3.25);
-    DS_Types::VEC3V_T zgrad, pgrad;
-    gradzatz(mesh, zone_field, zgrad, pgrad);
+    DS_Types::DBLA_T zone_field("zone_field", mesh.zones.size());
+    Kokkos::deep_copy(Ume::host_overwrite(zone_field), 3.25);
+    DS_Types::VEC3A_T zgrad("zgrad", 0), pgrad("pgrad", 0);
+    //! The largest gradient anywhere on the rank
+    auto worst_gradient = [&] {
+      gradzatz(mesh, zone_field, zgrad, pgrad);
+      auto const h_pgrad = Ume::host_read(pgrad);
+      auto const h_zgrad = Ume::host_read(zgrad);
+      double worst{0.0};
+      for (int p = 0; p < mesh.points.local_size(); ++p)
+        worst = std::max(worst, vectormag(h_pgrad(p)));
+      for (int z = 0; z < mesh.zones.local_size(); ++z)
+        worst = std::max(worst, vectormag(h_zgrad(z)));
+      return worst;
+    };
+    CHECK(worst_gradient() < 1e-13);
 
-    double worst{0.0};
-    for (int p = 0; p < mesh.points.local_size(); ++p)
-      worst = std::max(worst, vectormag(pgrad[p]));
-    for (int z = 0; z < mesh.zones.local_size(); ++z)
-      worst = std::max(worst, vectormag(zgrad[z]));
-    CHECK(worst < 1e-13);
+    /* The control, where the brick has a second real zone for the field to
+       differ from. */
+    auto const &zmask = mesh.zones.mask;
+    if (std::ranges::count_if(zmask, [](short const m) { return m >= 1; }) >
+        1) {
+      Ume::host_write(zone_field)(0) += 1.0;
+      CHECK(worst_gradient() > 1e-3);
+      ++controlled;
+    }
   }
+  CHECK(controlled > 0);
 }
 
 /*! The corner gradient reproduces a linear field exactly only where the
@@ -377,12 +395,17 @@ TEST_CASE("brick: gradient of a linear field is exact on a uniform stencil",
       return same;
     };
 
-    DS_Types::DBLV_T zone_field(static_cast<size_t>(mesh.zones.size()), 0.0);
-    for (int z = 0; z < mesh.zones.size(); ++z)
-      zone_field[z] = dotprod(slope, zcoord[z]);
+    DS_Types::DBLA_T zone_field("zone_field", mesh.zones.size());
+    {
+      auto const h_zone_field = Ume::host_overwrite(zone_field);
+      for (int z = 0; z < mesh.zones.size(); ++z)
+        h_zone_field(z) = dotprod(slope, zcoord[z]);
+    }
 
-    DS_Types::VEC3V_T zgrad, pgrad;
+    DS_Types::VEC3A_T zgrad("zgrad", 0), pgrad("pgrad", 0);
     gradzatz(mesh, zone_field, zgrad, pgrad);
+    auto const h_pgrad = Ume::host_read(pgrad);
+    auto const h_zgrad = Ume::host_read(zgrad);
 
     int checked{0};
     for (int p = 0; p < mesh.points.local_size(); ++p) {
@@ -391,7 +414,7 @@ TEST_CASE("brick: gradient of a linear field is exact on a uniform stencil",
       if (!uniform_stencil(p))
         continue;
       INFO("point " << p);
-      REQUIRE(vectormag(pgrad[p] - slope) < 1e-11);
+      REQUIRE(vectormag(h_pgrad(p) - slope) < 1e-11);
       ++checked;
     }
     for (int z = 0; z < mesh.zones.local_size(); ++z) {
@@ -403,7 +426,7 @@ TEST_CASE("brick: gradient of a linear field is exact on a uniform stencil",
       if (!ok)
         continue;
       INFO("zone " << z);
-      REQUIRE(vectormag(zgrad[z] - slope) < 1e-11);
+      REQUIRE(vectormag(h_zgrad(z) - slope) < 1e-11);
       ++checked;
     }
     if (spec.nx > 1 && spec.ny > 1 && spec.nz > 1)
@@ -436,21 +459,33 @@ TEST_CASE("brick: gradzatz and gradzatz_invert agree", "[brick][gradient]") {
     }
     REQUIRE(delta_zone >= 0);
 
-    DS_Types::DBLV_T zone_field(static_cast<size_t>(mesh.zones.size()), 0.0);
-    zone_field[delta_zone] = 1.0;
+    DS_Types::DBLA_T zone_field("zone_field", mesh.zones.size());
+    Ume::host_write(zone_field)(delta_zone) = 1.0;
 
-    DS_Types::VEC3V_T zgrad, pgrad, zgrad_inv, pgrad_inv;
+    DS_Types::VEC3A_T zgrad("zgrad", 0), pgrad("pgrad", 0);
+    DS_Types::VEC3A_T zgrad_inv("zgrad_inv", 0), pgrad_inv("pgrad_inv", 0);
     gradzatz(mesh, zone_field, zgrad, pgrad);
     gradzatz_invert(mesh, zone_field, zgrad_inv, pgrad_inv);
 
-    for (int p = 0; p < mesh.points.local_size(); ++p) {
-      INFO("point " << p);
-      REQUIRE(vectormag(pgrad[p] - pgrad_inv[p]) <= GRAD_TOL);
-    }
-    for (int z = 0; z < mesh.zones.local_size(); ++z) {
-      INFO("zone " << z);
-      REQUIRE(vectormag(zgrad[z] - zgrad_inv[z]) <= GRAD_TOL);
-    }
+    //! The first of the first `n` elements where `a` and `b` disagree, or -1
+    auto first_disagreement = [](DS_Types::VEC3A_T const &a,
+                                  DS_Types::VEC3A_T const &b, int const n) {
+      auto const h_a = Ume::host_read(a);
+      auto const h_b = Ume::host_read(b);
+      for (int i = 0; i < n; ++i)
+        if (!(vectormag(h_a(i) - h_b(i)) <= GRAD_TOL))
+          return i;
+      return -1;
+    };
+    int const np = mesh.points.local_size(), nz = mesh.zones.local_size();
+    CHECK(first_disagreement(pgrad, pgrad_inv, np) == -1);
+    CHECK(first_disagreement(zgrad, zgrad_inv, nz) == -1);
+
+    /* The control: each pair is two arrays, so a change to one shows. */
+    Ume::host_write(pgrad_inv)(np - 1) += Vec3(1.0);
+    Ume::host_write(zgrad_inv)(nz - 1) += Vec3(1.0);
+    CHECK(first_disagreement(pgrad, pgrad_inv, np) == np - 1);
+    CHECK(first_disagreement(zgrad, zgrad_inv, nz) == nz - 1);
   }
 }
 

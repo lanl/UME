@@ -26,8 +26,8 @@ namespace Ume {
   computing the piecewise-constant contour integral around the point control
   volume.
 */
-void gradzatp(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
-    DS_Types::VEC3V_T &point_gradient);
+void gradzatp(SOA_Idx::Mesh &mesh, DS_Types::DBLA_T const &zone_field,
+    DS_Types::VEC3A_T &point_gradient);
 
 //! Calculate the gradient of a zone-centered field at the zone centers.
 /*!
@@ -35,8 +35,8 @@ void gradzatp(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
   gradients.  Returns both the zone-centered gradient and the point-centered
   gradient.
  */
-void gradzatz(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
-    DS_Types::VEC3V_T &zone_gradient, DS_Types::VEC3V_T &point_gradient);
+void gradzatz(SOA_Idx::Mesh &mesh, DS_Types::DBLA_T const &zone_field,
+    DS_Types::VEC3A_T &zone_gradient, DS_Types::VEC3A_T &point_gradient);
 
 //! Calculate the gradient of a zone-centered field at mesh points.
 /*!
@@ -44,8 +44,8 @@ void gradzatz(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
   computing the piecewise-constant contour integral around the point control
   volume. This version uses a thread-safe connectivity.
 */
-void gradzatp_invert(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
-    DS_Types::VEC3V_T &point_gradient);
+void gradzatp_invert(SOA_Idx::Mesh &mesh, DS_Types::DBLA_T const &zone_field,
+    DS_Types::VEC3A_T &point_gradient);
 
 //! Calculate the gradient of a zone-centered field at the zone centers.
 /*!
@@ -53,8 +53,8 @@ void gradzatp_invert(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
   gradients.  Returns both the zone-centered gradient and the point-centered
   gradient. This version uses a thread-safe connectivity.
  */
-void gradzatz_invert(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
-    DS_Types::VEC3V_T &zone_gradient, DS_Types::VEC3V_T &point_gradient);
+void gradzatz_invert(SOA_Idx::Mesh &mesh, DS_Types::DBLA_T const &zone_field,
+    DS_Types::VEC3A_T &zone_gradient, DS_Types::VEC3A_T &point_gradient);
 
 //! Report where the results of gradzatz() and gradzatz_invert() differ.
 /*!
@@ -66,10 +66,10 @@ void gradzatz_invert(SOA_Idx::Mesh &mesh, DS_Types::DBLV_T const &zone_field,
   each of the mesh's zones or points; nothing is written then.
  */
 int report_gradient_mismatches(SOA_Idx::Mesh const &mesh,
-    DS_Types::VEC3V_T const &zone_gradient,
-    DS_Types::VEC3V_T const &zone_gradient_invert,
-    DS_Types::VEC3V_T const &point_gradient,
-    DS_Types::VEC3V_T const &point_gradient_invert, double tol,
+    DS_Types::VEC3A_T const &zone_gradient,
+    DS_Types::VEC3A_T const &zone_gradient_invert,
+    DS_Types::VEC3A_T const &point_gradient,
+    DS_Types::VEC3A_T const &point_gradient_invert, double tol,
     std::ostream &os);
 
 } // namespace Ume

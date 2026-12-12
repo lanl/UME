@@ -202,18 +202,18 @@ TEST_CASE("an empty mesh can still derive its variables", "[mesh]") {
      their own arrays, so they have to survive the empty mesh too.  The gradient
      outputs start non-empty so that the size checks see the kernels resize
      them. */
-  Ume::DS_Types::DBLV_T const zone_field;
-  Ume::DS_Types::VEC3V_T zone_gradient{Ume::DS_Types::VEC3_T(1.0)};
-  Ume::DS_Types::VEC3V_T point_gradient{Ume::DS_Types::VEC3_T(1.0)};
+  Ume::DS_Types::DBLA_T const zone_field("zone_field", 0);
+  Ume::DS_Types::VEC3A_T zone_gradient("zone_gradient", 1);
+  Ume::DS_Types::VEC3A_T point_gradient("point_gradient", 1);
   Ume::gradzatz(mesh, zone_field, zone_gradient, point_gradient);
-  CHECK(zone_gradient.empty());
-  CHECK(point_gradient.empty());
+  CHECK(zone_gradient.extent(0) == 0);
+  CHECK(point_gradient.extent(0) == 0);
 
-  zone_gradient.assign(1, Ume::DS_Types::VEC3_T(1.0));
-  point_gradient.assign(1, Ume::DS_Types::VEC3_T(1.0));
+  Ume::array_realloc(zone_gradient, 1);
+  Ume::array_realloc(point_gradient, 1);
   Ume::gradzatz_invert(mesh, zone_field, zone_gradient, point_gradient);
-  CHECK(zone_gradient.empty());
-  CHECK(point_gradient.empty());
+  CHECK(zone_gradient.extent(0) == 0);
+  CHECK(point_gradient.extent(0) == 0);
 
   /* calc_face_area fills a caller-sized output, so there is nothing to check
      beyond surviving the call. */
