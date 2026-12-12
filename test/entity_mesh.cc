@@ -21,7 +21,7 @@
   masks, communication types, subsets and index maps all hold values a copy
   can be told apart from a zero fill by, and with the sentinel -1 in `m:f>z2`
   (a boundary face), `m:s>s5` (a side with no neighbor) and `m:c>z`, so that
-  a map stored as a view (INTA_T) is covered as well as a std::vector one.
+  a map stored as a DualView (INTA_T) is covered as well as a std::vector one.
   The entity counts differ, so that an index map offset by the wrong entity's
   count shows.  The connectivity is consistent only as far as every index is
   in range: no kernel runs on it.  `--numpe` records that many ranks in the
@@ -228,9 +228,7 @@ int main(int argc, char *argv[]) {
           std::string_view{args[1]} != "write"))
     return usage();
 
-  /* A Mesh owns Kokkos views, so Kokkos has to be up before one is created
-     and still up when it is destroyed; run() keeps every Mesh inside that
-     window. */
+  /* Every Mesh lives in run(), so none outlives Ume::finalize(). */
   Ume::initialize(argc, argv);
   int const status = run(args);
   Ume::finalize();

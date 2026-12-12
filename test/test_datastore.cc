@@ -192,8 +192,6 @@ TEST_CASE("index map: read and assign both storage types", "[Datastore]") {
     Ume::assign_index_map(*root, name, first);
     CHECK(contents(Ume::host_index_map(*root, name)) == first);
 
-    /* Positive control: a second assignment of other values, and another
-       length, is what the next read sees. */
     Ume::assign_index_map(*root, name, second);
     CHECK(contents(Ume::host_index_map(*root, name)) == second);
     CHECK(contents(Ume::host_index_map(*root, name)) != first);
@@ -221,8 +219,6 @@ TEST_CASE("index map: an empty map, both storage types", "[Datastore]") {
     CAPTURE(name);
     CHECK(Ume::host_index_map(*root, name).empty());
 
-    /* Positive control: a non-empty assignment is seen, and an empty one
-       empties the map again. */
     Ume::assign_index_map(*root, name, std::vector<int>{6});
     CHECK(contents(Ume::host_index_map(*root, name)) == std::vector<int>{6});
     Ume::assign_index_map(*root, name, std::span<int const>{});
@@ -250,7 +246,6 @@ TEST_CASE("index map: not an int map", "[Datastore]") {
     CHECK_THROWS_WITH(Ume::assign_index_map(*root, name, values), named);
   }
 
-  /* Positive control: the same calls on the two int maps do not throw. */
   for (char const *const name : {"v", "a"}) {
     CAPTURE(name);
     CHECK_NOTHROW(Ume::assign_index_map(*root, name, values));

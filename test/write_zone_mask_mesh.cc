@@ -173,8 +173,6 @@ int main(int argc, char *argv[]) {
     masks.push_back(*mask);
   }
 
-  /* A Mesh owns Kokkos views, so Kokkos has to be up before one is created
-     and still up when it is destroyed. */
   Ume::initialize(argc, argv);
   int const status = write_mask_mesh(
       args[1], masks, interior_points, drop_last, mype, numpe, pcoord_length);

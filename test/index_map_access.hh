@@ -14,17 +14,10 @@
 
   Read and write a mesh index map by name, whatever its storage type.
 
-  Most index maps are INTV_T (std::vector<int>), but the corner maps have been
-  migrated to INTA_T (a DualView with a side in the default memory space) so
-  that the gradient kernels can index them on the device.  Tests that walk the
-  maps generically should go through these helpers rather than calling
-  access_intv() directly, which throws std::bad_variant_access on a migrated
-  map.
-
-  They forward to Ume::host_index_map and Ume::assign_index_map, which ask the
-  Datastore which type it holds, so there is no list of migrated maps to keep
-  in step here.  The INTA_T paths go through the map's host side, so these are
-  host-callable regardless of where the map lives.
+  Some index maps are INTV_T (std::vector<int>), others INTA_T (a DualView),
+  and access_intv() throws std::bad_variant_access on an INTA_T one. These
+  forward to Ume::host_index_map and Ume::assign_index_map, which ask the
+  Datastore which type it holds and use an INTA_T map's host side.
 */
 
 #ifndef UME_TEST_INDEX_MAP_ACCESS_HH

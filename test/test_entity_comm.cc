@@ -135,9 +135,7 @@ constexpr std::array kinds{Kind::gather, Kind::scatter, Kind::gathscat};
 constexpr std::array<std::string_view, 3> kind_names{
     "gather", "scatter", "gathscat"};
 
-//! A field of `n` elements, default-initialized
-/*! An array field (a DualView) takes a label as well as an extent, and cannot
-    be sized by the single-argument std::vector spelling. */
+//! A field of `n` value-initialized elements
 template <class Field> Field sized(std::size_t const n) {
   if constexpr (Ume::Rank1DualView<Field>)
     return Field("field", n);
@@ -150,7 +148,6 @@ template <class Field> Field numbered(std::size_t const n) {
   using Elem = typename Field::value_type;
   using Base = typename DS_Type_Info<Field>::base_type;
   Field field = sized<Field>(n);
-  /* Written element-wise on the host side of an array field. */
   decltype(auto) h_field = Ume::host_overwrite(field);
   for (std::size_t i = 0; i < n; ++i)
     h_field[i] = Elem(static_cast<Base>(i + 1));
@@ -158,9 +155,6 @@ template <class Field> Field numbered(std::size_t const n) {
 }
 
 //! Element-wise equality, for a field of any Datastore type
-/*! NOTE: Kokkos::View::operator== compares allocation handles rather than
-    contents, so the array field types need array_equal. Comparing them
-    with == would make every check below pass unconditionally. */
 template <class Field> bool fields_equal(Field const &a, Field const &b) {
   if constexpr (Ume::Rank1DualView<Field>)
     return Ume::array_equal(a, b);
@@ -199,8 +193,8 @@ template <class Field> Field communicate(Transport &comm, Kind const kind) {
 TEST_CASE("entity comm: a device-side exchange follows the neighbor lists",
     "[comm][sync]") {
   /* With the device side newest, a scatter runs on the device, with the
-     buffer maps the entity keeps there; where host and device are one
-     memory space it runs on the host, and this checks the same values. */
+     buffer maps the entity keeps there; in a host-only build it runs on the
+     host, and this checks the same values. */
   Loopback_Transport loopback;
   SOA_Idx::Mesh mesh;
   mesh.comm = &loopback;

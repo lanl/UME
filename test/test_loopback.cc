@@ -205,9 +205,9 @@ void check_array_gathscat(Value const value) {
 }
 
 //! Rank 0 posts `Vector` against rank 1's `Array`: `complaint`, no delivery
-/*! Buffers<Vector> and Buffers<Array> are different types, so a rank reading
-    one as the other is the same mistake as reading doubles as ints.  Each
-    rank sends 10 + r to the other. */
+/*! Buffers<Vector> and Buffers<Array> are different types with the same
+    layout, so only the tag tells them apart.  Each rank sends 10 + r to the
+    other. */
 template <class Vector, class Array>
 void check_vector_against_array(char const *const complaint) {
   Group group(2);
@@ -229,7 +229,6 @@ void check_vector_against_array(char const *const complaint) {
   /* Nothing is delivered when the ranks disagree. */
   CHECK(got == std::vector<double>{0.0, 0.0});
 
-  /* Positive control: the same exchange with both ranks posting `Array`. */
   group.run([&](int const r) {
     got[static_cast<std::size_t>(r)] = exchange(r, Array{});
   });
@@ -448,8 +447,6 @@ TEST_CASE("loopback: a vector field exchanged against an array field is "
         "rank 1 is exchanging double array elements while another rank is "
         "exchanging double");
   }
-  /* The two Vec3 buffers have the same layout, so only the tag tells them
-     apart. */
   SECTION("Vec3") {
     check_vector_against_array<VEC3V_T, VEC3A_T>(
         "rank 1 is exchanging Vec3 array elements while another rank is "

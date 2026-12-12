@@ -12,9 +12,8 @@
 /*!
   \file test_array_io.cc
 
-  Tests for the binary I/O and comparison of Datastore-resident managed
-  Rank-1 arrays (INTA_T and friends). These live with the GPU tests because
-  they require an initialized Kokkos.
+  Tests for the Datastore's Rank-1 array fields (INTA_T, VEC3A_T): binary
+  I/O, comparison, host/device access and sizing.
 */
 
 #include "Ume/DS_Types.hh"
@@ -116,9 +115,6 @@ TEST_CASE("empty array round-trip", "[IO][INTA_T]") {
   REQUIRE(data_in.extent(0) == 0);
 }
 
-/*! The whole point of matching the std::vector on-disk format is that a field
-    can be migrated from INTV to INTA (as m:c>z was) without invalidating
-    existing Ume binary files. */
 TEST_CASE("array reads a vector-written field", "[IO][INTA_T]") {
   int const n = 97;
   INTV_T vec_out;
@@ -126,9 +122,9 @@ TEST_CASE("array reads a vector-written field", "[IO][INTA_T]") {
     vec_out.emplace_back(i * 3);
 
   std::stringstream iobuf;
-  Ume::write_bin(iobuf, vec_out); // written by the old INTV_T code path
+  Ume::write_bin(iobuf, vec_out);
   INTA_T arr_in("arr_in", 0);
-  Ume::read_bin(iobuf, arr_in); // read by the new INTA_T code path
+  Ume::read_bin(iobuf, arr_in);
 
   REQUIRE(arr_in.extent(0) == static_cast<size_t>(n));
   auto const h = Ume::host_read(arr_in);
@@ -151,19 +147,15 @@ TEST_CASE("vector reads an array-written field", "[IO][INTA_T]") {
     REQUIRE(vec_in[i] == i * 3);
 }
 
-/*! Kokkos::View::operator== compares allocation handles, so array_equal has to
-    do an element-wise comparison for the mesh operator== to mean anything. */
 TEST_CASE("array_equal compares contents, not handles", "[IO][INTA_T]") {
   INTA_T a("a", 0), b("b", 0);
   fill_seq(a, 16);
   fill_seq(b, 16);
 
-  // genuinely distinct allocations
   REQUIRE(a.view_device().data() != b.view_device().data());
   REQUIRE(Ume::array_equal(a, b));
   REQUIRE(Ume::array_equal(a, a));
 
-  // A single differing element must be detected
   Ume::host_write(b)(9) += 1;
   REQUIRE_FALSE(Ume::array_equal(a, b));
 
@@ -173,8 +165,6 @@ TEST_CASE("array_equal compares contents, not handles", "[IO][INTA_T]") {
   REQUIRE_FALSE(Ume::array_equal(a, c));
 }
 
-/*! caccess_inta on an INTA entry must hand back the array rather than throwing
-    bad_variant_access, and must alias the stored view. */
 TEST_CASE("datastore INTA access", "[Datastore][INTA_T]") {
   auto root = Ume::Datastore::create_root();
   root->insert("arr", std::make_unique<Ume::DS_Entry>(Types::INTA));
@@ -184,7 +174,6 @@ TEST_CASE("datastore INTA access", "[Datastore][INTA_T]") {
 
   auto const &r = root->caccess_inta("arr");
   REQUIRE(r.extent(0) == 32);
-  // same allocation, not a copy
   REQUIRE(r.view_device().data() == w.view_device().data());
 
   auto const h = Ume::host_read(r);
@@ -199,7 +188,6 @@ TEST_CASE("host_read and device_read give read-only views of a field",
   auto const d = Ume::device_read(v);
   STATIC_REQUIRE(
       std::is_const_v<typename std::remove_cvref_t<decltype(d)>::value_type>);
-  /* The device side itself, not a copy of it. */
   REQUIRE(d.data() == v.view_device().data());
 
   auto const h = Ume::host_read(v);
@@ -214,7 +202,6 @@ TEST_CASE("host_read and device_read give read-only views of a field",
   for (int i = 0; i < 5; ++i)
     REQUIRE(h(i) == i * 3);
 
-  /* For the std::vector field types, the field itself. */
   INTV_T const vec{1, 2, 3};
   REQUIRE(&Ume::host_read(vec) == &vec);
 }
@@ -233,17 +220,14 @@ TEST_CASE("UME_DISCRETE_DEVICE_MEMORY selects the CUDA memory space",
 }
 #endif
 
-/* The tests below are what a discrete device memory space
-   (UME_DISCRETE_DEVICE_MEMORY) is for. In a host-only build, and under
-   CudaUVMSpace, the host and device sides of a field are one allocation, so a
-   write that is never marked, or a sync that is never made, still reads back
-   correctly; only with two copies does each of them fail without the
-   bookkeeping it checks. */
+/* In a host-only build and under CudaUVMSpace a field's host and device
+   sides are one allocation, so a write never marked or a sync never made
+   still reads back correctly; the [sync] tests below see it by value only
+   where there are two. */
 
 TEST_CASE("a host write reaches a device kernel", "[INTA_T][sync]") {
   INTA_T v("v", 0);
   fill_seq(v, 100); // 0, 3, ..., 297 on the host side
-  /* Through a const reference, as kernels get fields from caccess_inta(). */
   REQUIRE(device_sum(std::as_const(v)) == 3 * 4950);
 }
 
@@ -271,9 +255,6 @@ TEST_CASE(
   INTA_T v("v", 0);
   fill_seq(v, 8);
   REQUIRE(device_sum(v) == 84); // both sides now hold 0, 3, ..., 21
-  /* Kokkos::realloc() to the same extent zeroes the device side only and
-     marks both current, leaving the host side's old contents as though they
-     were synced. */
   Ume::array_realloc(v, 8);
   auto const h = Ume::host_read(std::as_const(v));
   for (int i = 0; i < 8; ++i)
@@ -282,9 +263,7 @@ TEST_CASE(
 }
 
 TEST_CASE("array_realloc zeroes a Vec3 array field", "[VEC3A_T][sync]") {
-  /* Vec3's default constructor leaves its components uninitialized, so
-     Kokkos's own initialization of a new allocation, and its fill with
-     value_type{} on a realloc to the same extent, would leave garbage. */
+  /* Vec3's default constructor leaves its components uninitialized. */
   VEC3A_T v("v", 0);
   for (int const n : {4, 4, 6}) { // grow from empty, keep, grow
     {
@@ -318,15 +297,15 @@ TEST_CASE("array_realloc_host zeroes the host side and leaves the device "
     for (int i = 0; i < 6; ++i)
       REQUIRE(h(i) == 0);
   }
-  /* The device side was not written, only marked stale, and a kernel sees
-     the zeros once it asks. */
+  /* A single-device DualView records no newest side; elsewhere the device
+     side is marked stale, and a kernel sees the zeros once it asks. */
   if constexpr (separate)
     CHECK(v.need_sync_device());
   REQUIRE(device_sum(v) == 0);
 
   VEC3A_T w("w", 0);
   {
-    auto const h = Ume::array_realloc_host(w, 3); // Vec3 zeroes explicitly
+    auto const h = Ume::array_realloc_host(w, 3);
     for (int i = 0; i < 3; ++i)
       REQUIRE(h(i) == Vec3(0.0));
   }
@@ -350,8 +329,8 @@ TEST_CASE("a field read from a stream reaches a device kernel",
 
 TEST_CASE(
     "a Vec3 array field goes from host to device and back", "[VEC3A_T][sync]") {
-  /* Vec3 is the first value type in a DualView that is not a scalar: its
-     subscripts and arithmetic run in the kernels as well as on the host. */
+  /* Vec3 is the only value type in a field's DualView that is not a scalar:
+     its subscripts and arithmetic run in the kernels as well as on the host. */
   VEC3A_T v("v", 0);
   Ume::array_realloc(v, 4);
   {
@@ -416,16 +395,14 @@ TEST_CASE("array_resize preserves contents", "[INTA_T]") {
   }
 }
 
-/*! End-to-end check of the corner map migration: Corners::resize/write/read
-    and operator== must all work now that m:c>z and m:c>p are INTA_T. This is
-    the path txt2bin's write/read verification exercises. */
+/*! Corners::resize, write, read and operator== on the INTA_T corner maps:
+    the path txt2bin's write/read verification takes. */
 TEST_CASE("corners round-trip with INTA corner maps", "[Mesh][INTA_T]") {
   int const local = 24, total = 32, ghost = 8;
 
   Ume::SOA_Idx::Mesh out;
   out.corners.resize(local, total, ghost);
 
-  /* Both maps are array fields; fill them on the host side. */
   auto &c2z = out.corners.ds().access_inta("m:c>z");
   auto &c2p = out.corners.ds().access_inta("m:c>p");
   REQUIRE(c2z.extent(0) == static_cast<size_t>(total));
@@ -459,8 +436,6 @@ TEST_CASE("corners round-trip with INTA corner maps", "[Mesh][INTA_T]") {
   }
   REQUIRE(out.corners == in.corners);
 
-  /* A difference in either map alone must make the corners compare unequal --
-     otherwise txt2bin's verification would silently pass on corrupt data. */
   for (char const *map : {"m:c>z", "m:c>p"}) {
     auto &in_map = in.corners.ds().access_inta(map);
     Ume::host_write(in_map)(total / 2) += 1;

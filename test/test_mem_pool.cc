@@ -44,15 +44,11 @@ TEST_CASE("pool release reclaims blocks", "[MemoryPool]") {
   REQUIRE(p != nullptr);
   REQUIRE(pool.Release(p) == block_size);
 
-  // Having been released, the same block is handed out again
   void *q = pool.Claim(block_size);
   REQUIRE(q == p);
   REQUIRE(pool.Release(q) == block_size);
 }
 
-/*! Release() walks claims_ backwards. With a loop that increments instead of
-    decrements, releasing anything other than the last claim runs off the end
-    of the vector, so exercise every release order. */
 TEST_CASE("pool release in any order", "[MemoryPool]") {
   auto pool = make_test_pool(64 * block_size);
 

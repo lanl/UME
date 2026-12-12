@@ -179,7 +179,6 @@ TEMPLATE_TEST_CASE("comm buffers: device and host unpacking agree for every "
     bufs.unpack_host(on_host, op);
     bufs.unpack_device(on_device, op);
     REQUIRE(Ume::array_equal(on_host, on_device));
-    // Positive control: the unpack changed something.
     REQUIRE_FALSE(Ume::array_equal(on_host, filled<Field>(8, original)));
   }
 }
@@ -189,7 +188,7 @@ TEMPLATE_TEST_CASE("comm buffers: pack and unpack run where the field is "
     "[comm][sync]", DS_Types::DBLA_T, DS_Types::VEC3A_T) {
   using Field = TestType;
   if constexpr (Field::impl_dualview_is_single_device) {
-    SKIP("host and device sides are one allocation, so there is no newest");
+    SKIP("a single-device DualView records no newest side");
   } else {
     Buffers<Field> bufs{overlapping_remotes()};
     Field field = filled<Field>(8, [](std::size_t i) { return 1.0 + i; });
@@ -201,7 +200,7 @@ TEMPLATE_TEST_CASE("comm buffers: pack and unpack run where the field is "
     bufs.unpack(field, Op::SUM);
     CHECK(field.need_sync_host());
 
-    /* Host side newest: the unpack marks the host side. */
+    /* Host side newest: pack and unpack stay on the host. */
     (void)Ume::host_write(field);
     bufs.pack(field);
     bufs.unpack(field, Op::SUM);

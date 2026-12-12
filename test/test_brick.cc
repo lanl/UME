@@ -320,7 +320,7 @@ TEST_CASE("brick: gradient of a constant field vanishes", "[brick][gradient]") {
     DS_Types::DBLA_T zone_field("zone_field", mesh.zones.size());
     Kokkos::deep_copy(Ume::host_overwrite(zone_field), 3.25);
     DS_Types::VEC3A_T zgrad("zgrad", 0), pgrad("pgrad", 0);
-    //! The largest gradient anywhere on the rank
+    //! The largest gradient at a local point or zone
     auto worst_gradient = [&] {
       gradzatz(mesh, zone_field, zgrad, pgrad);
       auto const h_pgrad = Ume::host_read(pgrad);

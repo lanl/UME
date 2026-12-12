@@ -197,8 +197,6 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE;
   }
 
-  /* A Mesh owns Kokkos views, so Kokkos has to be up before one is created
-     and still up when it is destroyed. */
   Ume::initialize(argc, argv);
   int status{};
   if (command == "write")

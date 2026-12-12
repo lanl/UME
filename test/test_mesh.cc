@@ -444,8 +444,7 @@ TEST_CASE("zone and face centroids count every point, whichever thread "
     std::fill(mesh.faces.mask.begin(), mesh.faces.mask.end(), short{1});
 
     /* The corner maps and m:s>f are INTA_T, so build them host-side and store
-       them through the helper; m:s>p1 is still INTV_T and is filled in
-       place. */
+       them through the helper; m:s>p1 is INTV_T and is filled in place. */
     Ume::DS_Types::INTV_T c_to_z(nmember), c_to_p(nmember), s_to_f(nmember);
     auto &s_to_p1 = mesh.ds->access_intv("m:s>p1");
     for (int m = 0; m < nmember; ++m) {
