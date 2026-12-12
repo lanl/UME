@@ -282,8 +282,8 @@ int main(int argc, char *argv[]) {
      has to be up before anything touches the Datastore. */
   Ume::initialize(argc, argv);
   int status = 0;
-  /* The library reports bad input (a bad zone map, a mesh that already has
-     ghosts) by throwing; catch it so that it gets a message and an exit code,
+  /* The library reports bad input (a bad zone map, a mesh that is not
+     serial) by throwing; catch it so that it gets a message and an exit code,
      and Ume::finalize() is reached. */
   try {
     /* A lambda, so that an early return destroys `mesh` before

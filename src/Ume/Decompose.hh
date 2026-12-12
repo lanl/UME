@@ -165,12 +165,12 @@ struct Decomposition {
 };
 
 //! Work out what every rank holds, given a zone-to-part map
-/*! `src` must be a serial mesh -- one with no ghost entities of its own.
+/*! `src` must be a serial mesh: one rank, no ghosts, no exchange lists.
     The entries of `z2r` for zones that are not real are ignored: a boundary
     zone follows the real zone behind its single face.
 
     Throws `std::invalid_argument` if `nparts < 1`, if `z2r` is the wrong
-    length or names a part outside `[0, nparts)`, if `src` already has ghosts,
+    length or names a part outside `[0, nparts)`, if `src` is not serial,
     if a boundary zone cannot be traced back to a real one, or if a map that
     places an entity on a rank names something `src` does not have. */
 Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,

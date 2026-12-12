@@ -696,9 +696,9 @@ every net at weight 1 the objective *equals* the element count on the wire.
 
 ## 9. Limitations
 
-The input must be a serial mesh, one with no ghosts of its own.  Repartitioning
-an already-decomposed set, and partitioning a mesh too large for one process,
-are both out of scope; `build_decomposition` throws on a mesh that has ghosts.
+The input must be a serial mesh: one rank, no ghosts, no exchange lists.
+Repartitioning an already-decomposed set, and partitioning a mesh too large for
+one process, are both out of scope; `build_decomposition` throws on any other.
 
 `--topology` places the parts on a tree of equal-sized groups and nothing
 finer.  A machine whose nodes are not all the same size, or whose network is

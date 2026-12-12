@@ -19,6 +19,7 @@
 #include <bit>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -201,10 +202,25 @@ void require_range(char const *elem, char const *target,
   }
 }
 
-//! True if any entity of `src` is a ghost
-bool has_ghosts(SOA_Idx::Mesh const &src) {
-  return std::ranges::any_of(entities(src),
-      [](SOA_Idx::Entity const *e) { return e->local_size() != e->size(); });
+//! Why `src` is not a serial mesh, or nothing if it is one
+std::optional<std::string> not_serial(SOA_Idx::Mesh const &src) {
+  if (src.numpe != 1)
+    return "it is rank " + std::to_string(src.mype) + " of " +
+        std::to_string(src.numpe);
+  auto const ents = entities(src);
+  for (int k = 0; k < NKINDS; ++k) {
+    SOA_Idx::Entity const &e = *ents[static_cast<std::size_t>(k)];
+    if (e.ghost_local_size() != 0)
+      return std::string("its ") + kind_name(k) + "s [" +
+          std::to_string(e.local_size()) + ", " + std::to_string(e.size()) +
+          ") are ghosts";
+  }
+  for (int k = 0; k < NKINDS; ++k) {
+    SOA_Idx::Entity const &e = *ents[static_cast<std::size_t>(k)];
+    if (!e.myCpys.empty() || !e.mySrcs.empty())
+      return std::string("its ") + kind_name(k) + "s have exchange lists";
+  }
+  return std::nullopt;
 }
 
 //! Give every zone that is not a ghost a rank
@@ -259,9 +275,9 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
   if (z2r.size() != static_cast<std::size_t>(zll))
     throw std::invalid_argument(
         "build_decomposition: the zone map is the wrong length");
-  if (has_ghosts(src))
+  if (auto const why = not_serial(src))
     throw std::invalid_argument(
-        "build_decomposition: the input mesh already has ghosts");
+        "build_decomposition: the input is not a serial mesh; " + *why);
 
   auto const &zmask = src.zones.mask;
   auto const &cmask = src.corners.mask;

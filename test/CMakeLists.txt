@@ -1178,6 +1178,27 @@ add_test(NAME partition_topology_bad
   WORKING_DIRECTORY ${PARTITION_WORKDIR})
 set_tests_properties(partition_topology_bad PROPERTIES FIXTURES_REQUIRED brick)
 
+# A rank written without ghosts has none to give it away, and decomposing it
+# again would treat its shared entities as interior.  Refused as bad input,
+# exit status 2.
+add_test(NAME partition_split_no_ghosts
+  COMMAND ume_partition --ghosts none --ranks 4 --method block brick.ume
+          no-ghosts
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_split_no_ghosts PROPERTIES
+  FIXTURES_REQUIRED brick FIXTURES_SETUP no_ghosts_parts)
+add_test(NAME partition_refuses_a_rank
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>2$<SEMICOLON>--method$<SEMICOLON>block$<SEMICOLON>no-ghosts.00001.ume$<SEMICOLON>no-ghosts-again"
+    -DSTATUS=2
+    "-DEXPECT=ume_partition: build_decomposition: the input is not a serial mesh. it is rank 1 of 4\n"
+    "-DREJECT=  rank 0: "
+    ${_exit_status_check}
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_refuses_a_rank PROPERTIES
+  FIXTURES_REQUIRED no_ghosts_parts)
+
 # One header and two rows, which is what makes the file plottable.
 add_test(NAME partition_metrics_table
   COMMAND ${CMAKE_COMMAND}

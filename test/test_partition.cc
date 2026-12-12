@@ -38,6 +38,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -1860,6 +1861,88 @@ TEST_CASE(
     *z = 0;
     CHECK_THROWS_MATCHES(Part::build_decomposition(mesh, z2r, 2),
         std::invalid_argument, MessageMatches(ContainsSubstring("mask 0")));
+  }
+}
+
+TEST_CASE("decompose: rejects a rank of a partitioned mesh", "[partition]") {
+  using Catch::Matchers::ContainsSubstring;
+  using Catch::Matchers::MessageMatches;
+
+  //! Rank 1 of three slabs at ghost depth `ghosts`, and a zone map for it
+  auto rank_one = [](Part::Ghost_Depth const ghosts, Mesh &part,
+                      Part::Zone_Map &z2r) {
+    Case const c{mixed_spec(), "slab-x", 3};
+    Mesh mesh;
+    Part::Decompose_Options dopt;
+    dopt.ghosts = ghosts;
+    Part::Decomposition const d = decompose(mesh, c, dopt);
+    Ume::attach_serial_transport(part);
+    Part::extract(mesh, d, 1, part);
+    Part::Options opt;
+    opt.nparts = 2;
+    Part::make("linear")->assign(part, opt, z2r);
+  };
+
+  SECTION("one with ghosts") {
+    Mesh part;
+    Part::Zone_Map z2r;
+    rank_one(Part::Ghost_Depth::FACE_ADJACENT, part, z2r);
+    REQUIRE(part.zones.ghost_local_size() > 0);
+    CHECK_THROWS_MATCHES(Part::build_decomposition(part, z2r, 2),
+        std::invalid_argument,
+        MessageMatches(ContainsSubstring("it is rank 1 of 3")));
+    part.numpe = 1;
+    CHECK_THROWS_MATCHES(Part::build_decomposition(part, z2r, 2),
+        std::invalid_argument,
+        MessageMatches(ContainsSubstring("its zones [")));
+  }
+  SECTION("one without ghosts") {
+    Mesh part;
+    Part::Zone_Map z2r;
+    rank_one(Part::Ghost_Depth::NONE, part, z2r);
+    for (SOA_Idx::Entity const *e : Part::entities(part))
+      REQUIRE(e->ghost_local_size() == 0);
+    CHECK_THROWS_MATCHES(Part::build_decomposition(part, z2r, 2),
+        std::invalid_argument,
+        MessageMatches(ContainsSubstring("it is rank 1 of 3")));
+
+    /* The exchange lists alone, then the rank count alone. */
+    part.mype = 0;
+    part.numpe = 1;
+    REQUIRE_FALSE(part.points.myCpys.empty());
+    CHECK_THROWS_MATCHES(Part::build_decomposition(part, z2r, 2),
+        std::invalid_argument,
+        MessageMatches(ContainsSubstring("exchange lists")));
+    part.mype = 1;
+    part.numpe = 3;
+    for (SOA_Idx::Entity *e : std::initializer_list<SOA_Idx::Entity *>{
+             &part.points, &part.edges, &part.faces, &part.zones, &part.corners,
+             &part.sides, &part.iotas}) {
+      e->myCpys.clear();
+      e->mySrcs.clear();
+    }
+    CHECK_THROWS_MATCHES(Part::build_decomposition(part, z2r, 2),
+        std::invalid_argument,
+        MessageMatches(ContainsSubstring("it is rank 1 of 3")));
+
+    /* Positive control: with neither, it is a serial mesh. */
+    part.mype = 0;
+    part.numpe = 1;
+    CHECK_NOTHROW(Part::build_decomposition(part, z2r, 2));
+  }
+  SECTION("the only rank, which is indistinguishable from a serial mesh") {
+    Case const c{mixed_spec(), "slab-x", 1};
+    Mesh mesh;
+    Part::Decomposition const d = decompose(mesh, c);
+    Mesh part;
+    Ume::attach_serial_transport(part);
+    Part::extract(mesh, d, 0, part);
+    CHECK(part.numpe == 1);
+    Part::Options opt;
+    opt.nparts = 2;
+    Part::Zone_Map z2r;
+    Part::make("linear")->assign(part, opt, z2r);
+    CHECK_NOTHROW(Part::build_decomposition(part, z2r, 2));
   }
 }
 
