@@ -329,38 +329,31 @@ set_tests_properties(scale_mesh_intact_mesh PROPERTIES
   TIMEOUT 90)
 
 # An output file that opens but cannot be written, as on a full disk, has to
-# fail the run as well: an unchecked write left an empty file, printed "Done."
-# and exited 0.  A file-size limit of zero stands in for the full disk, with
-# SIGXFSZ ignored so that the write fails with EFBIG instead of killing the
-# process; the limit does not apply to the read.  scale_mesh_intact_mesh, the
-# same mesh with no limit, is the control.  Registered only without MPI: an MPI
-# build's scale_mesh starts as an OpenMPI singleton, and on Linux its PMIx
-# startup cannot create its shared-memory segment under the zero limit
-# (PMIX_ERR_OUT_OF_RESOURCE), so MPI_Init aborts before the write is tried.
-# write_mesh's stream check has no MPI branch, and the non-MPI builds run it.
-# The check runs sh, which sets both and execs scale_mesh: set on the cmake that
-# runs the check instead, the limit would reach scale_mesh but the ignored
-# SIGXFSZ would not, since execute_process resets the child's signals.
-if(UNIX AND NOT USE_MPI)
-  add_test(NAME scale_mesh_write_size_limited_mesh
+# fail the run as well: without the check after the write, scale_mesh prints
+# "Done." and exits 0.  The output is a link to /dev/full, which opens and then
+# fails every write with ENOSPC, as a full disk does.  A zero file-size limit
+# would serve where there is no /dev/full, but it covers the whole process: on
+# an MI300A (ROCm 6.4.2) a file the HIP runtime writes during Kokkos' start-up
+# fell under it, and the run died with "LLVM ERROR: IO failure on output
+# stream: File too large".  scale_mesh_intact_mesh, the same mesh written to a
+# regular file, is the control.
+if(EXISTS /dev/full)
+  file(CREATE_LINK /dev/full ${_scale_mesh_dir}/full_disk.00001.00000.ume
+    SYMBOLIC)
+  add_test(NAME scale_mesh_write_full_disk_mesh
     COMMAND write_zone_mask_mesh
-      ${_scale_mesh_dir}/size_limited.00000.ume 1 1 -1 -1)
-  set_tests_properties(scale_mesh_write_size_limited_mesh PROPERTIES
-    FIXTURES_SETUP scale_mesh_size_limited_input)
-  set(_scale_mesh_size_limited_args
-    -c "trap '' XFSZ && ulimit -f 0 && exec \"$0\" \"$@\""
-    $<TARGET_FILE:scale_mesh> ${_scale_mesh_dir}/size_limited 1)
-  list(JOIN _scale_mesh_size_limited_args "$<SEMICOLON>"
-    _scale_mesh_size_limited_args)
-  add_test(NAME scale_mesh_output_over_size_limit
+      ${_scale_mesh_dir}/full_disk.00000.ume 1 1 -1 -1)
+  set_tests_properties(scale_mesh_write_full_disk_mesh PROPERTIES
+    FIXTURES_SETUP scale_mesh_full_disk_input)
+  add_test(NAME scale_mesh_output_on_full_disk
     COMMAND ${CMAKE_COMMAND}
-      -DPROGRAM=sh
-      "-DARGS=${_scale_mesh_size_limited_args}"
+      -DPROGRAM=$<TARGET_FILE:scale_mesh>
+      "-DARGS=${_scale_mesh_dir}/full_disk$<SEMICOLON>1"
       -DSTATUS=1
-      "-DEXPECT=Unable to write a mesh to file \"[^\"]*/size_limited\\.00001\\.00000\\.ume\"\\.[\r\n]+Aborting\\."
+      "-DEXPECT=Unable to write a mesh to file \"[^\"]*/full_disk\\.00001\\.00000\\.ume\"\\.[\r\n]+Aborting\\."
       ${_exit_status_check})
-  set_tests_properties(scale_mesh_output_over_size_limit PROPERTIES
-    FIXTURES_REQUIRED scale_mesh_size_limited_input
+  set_tests_properties(scale_mesh_output_on_full_disk PROPERTIES
+    FIXTURES_REQUIRED scale_mesh_full_disk_input
     TIMEOUT 90)
 endif()
 
@@ -706,13 +699,9 @@ endif()
 # file that opens but cannot be written has to fail the conversion: an
 # unchecked write left an empty file, which the verification read then took
 # for a mesh (and a Debug build stopped at an assertion in it).
-# txt2bin_output_on_full_disk converts to /dev/full, which opens and then
-# fails every write with ENOSPC, as a full disk does.  A zero file-size limit,
-# as scale_mesh_output_over_size_limit uses, covers the whole process: on an
-# MI300A (ROCm 6.4.2) a file the HIP runtime writes during Kokkos' start-up
-# fell under it, and the run died with "LLVM ERROR: IO failure on output
-# stream: File too large".  Without the check after the write, the run
-# exits 2 instead, from the verification read of /dev/full's zeros.
+# txt2bin_output_on_full_disk converts to /dev/full, for the reason
+# scale_mesh_output_on_full_disk gives.  Without the check after the write,
+# the run exits 2 instead, from the verification read of /dev/full's zeros.
 # txt2bin_point_mesh, the same conversion to a regular file, is the control.
 set(_txt2bin_dir ${CMAKE_CURRENT_BINARY_DIR}/txt2bin_meshes)
 file(MAKE_DIRECTORY ${_txt2bin_dir})
