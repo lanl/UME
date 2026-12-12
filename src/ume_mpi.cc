@@ -522,16 +522,18 @@ int main(int argc, char *argv[]) {
   auto const is_interior = [](short const mask) { return mask >= 1; };
   auto const num_interior =
       std::ranges::count_if(kztyp.begin(), kztyp.begin() + zl, is_interior);
-  if (field == Test_Field::SPIKE && num_interior == 0) {
+  if (field == Test_Field::SPIKE && opt.compare.empty() && num_interior == 0) {
     /* One rank returning while the others wait in a gathscat would hang the
-       job, so this has to take the whole job down.  The partitioning allows a
-       rank with no zones, but this driver seeds its gradient in an interior
-       zone of every rank. */
-    comm.abort("this rank holds no interior zones: ume_mpi cannot run an "
-               "over-decomposed mesh, since every rank needs an interior "
-               "zone to seed its gradient in");
+       job, so this has to take the whole job down. */
+    comm.abort("this rank holds no interior zones, and a spike run without "
+               "--compare seeds one on every rank (--field quadratic seeds "
+               "none)");
     return EXIT_FAILURE; // not reached; abort() is not declared [[noreturn]]
   }
+
+  /* A check of the results that fails sets this, but the run still goes to
+     the end: the other ranks are still to exchange with this one. */
+  int status = EXIT_SUCCESS;
 
   /* Under --compare, only the rank holding the reference's zone spikes it;
      czi stays -1 everywhere else. */
@@ -546,6 +548,14 @@ int main(int argc, char *argv[]) {
     if (czi >= 0)
       std::cout << "PE" << comm.pe() << " holds the reference's zone "
                 << ref.spike_gid << " at index " << czi << std::endl;
+    /* If no rank holds it, nothing is spiked, and the comparison could pass
+       on a field that is zero everywhere, or on no zones at all. */
+    if (!comm.any_rank(czi >= 0)) {
+      if (comm.pe() == 0)
+        std::cerr << "ume_mpi: no rank holds the reference's zone "
+                  << ref.spike_gid << " as an interior zone" << std::endl;
+      status = EXIT_FAILURE;
+    }
   } else if (field == Test_Field::SPIKE) {
     /* The middle interior zone, located by counting rather than by building
        the list of them: on a production rank that list would be millions of
@@ -602,10 +612,8 @@ int main(int argc, char *argv[]) {
     std::cout << "Checking gradient result..." << std::endl;
   }
 
-  /* The two kernels have to agree.  A mismatch fails the run, but only once
-     it is over: the other ranks are still to exchange with this one. */
+  /* The two kernels have to agree. */
   constexpr double tol = 1e-6;
-  int status = EXIT_SUCCESS;
   if (Ume::report_gradient_mismatches(
           mesh, zgrad, zgrad_invert, pgrad, pgrad_invert, tol, std::cout) > 0)
     status = EXIT_FAILURE;

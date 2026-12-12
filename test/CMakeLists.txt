@@ -765,10 +765,11 @@ if(TARGET ume_mpi)
     ume_mpi_no_basename ume_mpi_only_kokkos_args ume_mpi_unreadable_mesh
     PROPERTIES TIMEOUT 90)
 
-  # ume_mpi seeds its gradient in one interior zone (mask >= 1) of each rank.
-  # Searching upward from the middle of the zone range ran off the end when the
-  # upper half held none; a rank with no interior zone at all, which an
-  # over-decomposed mesh has, has to take the job down.
+  # Without --compare, ume_mpi seeds its gradient in one interior zone
+  # (mask >= 1) of each rank.  Searching upward from the middle of the zone
+  # range ran off the end when the upper half held none; a rank with no
+  # interior zone at all, which an over-decomposed mesh has, has to take the
+  # job down.
   set(_zone_mask_dir ${CMAKE_CURRENT_BINARY_DIR}/zone_mask_meshes)
   file(MAKE_DIRECTORY ${_zone_mask_dir})
   # ume_mpi_long_basename names its mesh by an absolute basename more than
@@ -807,7 +808,7 @@ if(TARGET ume_mpi)
     COMMAND ${CMAKE_COMMAND}
       -DARGS=no-zones
       -DSTATUS=failure
-      "-DEXPECT=Transport::abort: .*ume_mpi cannot run an over-decomposed mesh"
+      "-DEXPECT=Transport::abort: this rank holds no interior zones, and a spike run without --compare seeds one on every rank"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   # Also the control for ume_mpi_nan_gradient_reported below: its gradients
@@ -918,6 +919,62 @@ if(TARGET ume_mpi)
       "-DEXPECT=Checking gradient result.*Done\\."
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
+  # Under --compare only the rank holding the reference's zone seeds it, so
+  # a rank with no interior zone runs; a zone held by no rank fails the
+  # comparison, which would otherwise pass on no zones at all.  A spike
+  # reference from the lower-interior mesh, which holds the zone, is the
+  # control.  --dump-grad seeds on its one rank, and that rank needs an
+  # interior zone.  The side-cars say what the masks' meshes call their zones.
+  set(_empty_kinds "edge 0 0\nface 0 0\n")
+  set(_no_zone_kinds "corner 0 0\nside 0 0\niota 0 0\n")
+  file(WRITE ${_zone_mask_dir}/no-zones.00000.gid
+    "ume_gid 1\nmype 0\nnumpe 1\npoint 0 0\n${_empty_kinds}zone 0 0\n"
+    "${_no_zone_kinds}")
+  file(WRITE ${_zone_mask_dir}/lower-interior.00000.gid
+    "ume_gid 1\nmype 0\nnumpe 1\npoint 0 0\n${_empty_kinds}zone 4 0\n"
+    "0 1 2 3\n${_no_zone_kinds}")
+  add_test(NAME ume_mpi_spike_reference
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=lower-interior$<SEMICOLON>--dump-grad$<SEMICOLON>lower-interior.ref"
+      -DSTATUS=0
+      "-DEXPECT=Wrote the reference gradients to \"lower-interior\\.ref\""
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  set_tests_properties(ume_mpi_spike_reference PROPERTIES
+    FIXTURES_REQUIRED ume_mpi_zone_mask_meshes
+    FIXTURES_SETUP ume_mpi_spike_reference
+    TIMEOUT 90)
+  add_test(NAME ume_mpi_compare_spike_held
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=lower-interior$<SEMICOLON>--compare$<SEMICOLON>lower-interior.ref"
+      -DSTATUS=0
+      "-DEXPECT=PE0 holds the reference's zone 1 at index 1.*PE0: 2 zones compared"
+      "-DREJECT=no rank holds"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_compare_no_interior_zone
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=no-zones$<SEMICOLON>--compare$<SEMICOLON>lower-interior.ref"
+      -DSTATUS=1
+      "-DEXPECT=PE0: 0 zones compared.*Done\\..*ume_mpi: no rank holds the reference's zone 1 as an interior zone.*ume_mpi: a result check failed on at least one rank"
+      "-DREJECT=Transport::abort"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_dump_grad_no_interior_zone
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=no-zones$<SEMICOLON>--dump-grad$<SEMICOLON>no-zones.ref"
+      -DSTATUS=failure
+      "-DEXPECT=Transport::abort: this rank holds no interior zones, and a spike run without --compare seeds one on every rank"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  set_tests_properties(
+    ume_mpi_compare_spike_held ume_mpi_compare_no_interior_zone
+    PROPERTIES
+    FIXTURES_REQUIRED "ume_mpi_zone_mask_meshes;ume_mpi_spike_reference"
+    TIMEOUT 90)
+  set_tests_properties(ume_mpi_dump_grad_no_interior_zone PROPERTIES
+    FIXTURES_REQUIRED ume_mpi_zone_mask_meshes
+    TIMEOUT 90)
   add_test(NAME ume_mpi_argument_after_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i$<SEMICOLON>2$<SEMICOLON>extra"
@@ -1391,6 +1448,41 @@ if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
     WORKING_DIRECTORY ${PARTITION_WORKDIR})
   set_tests_properties(partition_mpi_compare PROPERTIES
     FIXTURES_REQUIRED "parts;zgradref")
+
+  # The same comparison on three ranks of which the last has no zones: a
+  # two-part zone map given to --ranks 3.  Only the rank that holds the
+  # reference's zone seeds it, so the empty rank runs, and compares nothing.
+  add_test(NAME partition_split_empty_rank_map
+    COMMAND ume_partition --ranks 2 --method slab-x
+            --dump-zone-map empty_rank.map --no-write brick.ume
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_split_empty_rank_map PROPERTIES
+    FIXTURES_REQUIRED brick FIXTURES_SETUP emptyrankmap)
+  add_test(NAME partition_split_empty_rank
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_partition>
+      "-DARGS=--ranks$<SEMICOLON>3$<SEMICOLON>--zone-map$<SEMICOLON>empty_rank.map$<SEMICOLON>--global-ids$<SEMICOLON>brick.ume$<SEMICOLON>emptyrank"
+      -DSTATUS=0
+      "-DEXPECT=rank 2: 0\\+0 zones.*warning: 1 of 3 parts have no zones"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_split_empty_rank PROPERTIES
+    FIXTURES_REQUIRED "brick;emptyrankmap" FIXTURES_SETUP emptyrankpart)
+  set(_three_rank_launcher ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 3
+    ${_oversubscribe} ${MPIEXEC_PREFLAGS})
+  list(JOIN _three_rank_launcher "$<SEMICOLON>" _three_rank_launcher)
+  add_test(NAME partition_mpi_compare_empty_rank
+    COMMAND ${CMAKE_COMMAND}
+      "-DLAUNCHER=${_three_rank_launcher}"
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
+      "-DARGS=emptyrank$<SEMICOLON>--compare$<SEMICOLON>zgrad.ref$<SEMICOLON>--tol$<SEMICOLON>1e-12"
+      -DSTATUS=0
+      "-DEXPECT=PE2: 0 zones compared"
+      "-DREJECT=Transport::abort|no rank holds|off by "
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_compare_empty_rank PROPERTIES
+    FIXTURES_REQUIRED "emptyrankpart;zgradref" TIMEOUT 90)
 
   # The spike's gradients are zero outside its stencil, so the comparison
   # above passes with the point gradients' exchange left out; the quadratic
