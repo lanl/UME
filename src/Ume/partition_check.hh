@@ -105,10 +105,12 @@ struct Check_Result {
 };
 
 //! Check that `ranks` are consistent with each other, writing problems to `os`
-/*! `ranks` must be indexed by rank: `ranks[r]->mype == r`, and every mesh must
-    agree that there are `ranks.size()` of them.  If they do not, that is
-    reported and nothing else is run -- every other check indexes `ranks` by a
-    rank number read out of a mesh. */
+/*! Every stored array of every mesh must have its length
+    (`SOA_Idx::array_length_problems`), and `ranks` must be indexed by rank:
+    `ranks[r]->mype == r`, and every mesh must agree that there are
+    `ranks.size()` of them.  If not, that is reported and nothing else is run
+    -- every other check indexes the arrays by entity, and `ranks` by a rank
+    number read out of a mesh. */
 Check_Result check_partitions(std::span<SOA_Idx::Mesh const *const> ranks,
     std::ostream &os, Check_Options const &opts = {});
 
@@ -118,9 +120,10 @@ Check_Result check_partitions(SOA_Idx::Mesh const &serial,
     Check_Options const &opts = {});
 
 //! Check that `ranks` are what `extract` makes of `serial` and `d`
-/*! `ranks[r]` must be rank `r`'s mesh, and the entity counts of `serial` and
-    of each rank those of `d`; if not, that is reported and nothing else is
-    run.  Then, by serial index:
+/*! Every stored array of every mesh, `serial` included, must have its
+    length, `ranks[r]` must be rank `r`'s mesh, and the entity counts of
+    `serial` and of each rank those of `d`; if not, that is reported and
+    nothing else is run.  Then, by serial index:
 
     - each rank's ghost zones, sides and corners are the ones its ghost depth
       defines ("What a rank imports" in doc/partitioning.md), derived from

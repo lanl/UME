@@ -645,6 +645,28 @@ set_tests_properties(ume_serial_truncated_mesh ume_serial_intact_mesh
   PROPERTIES
   FIXTURES_REQUIRED ume_serial_meshes
   TIMEOUT 90)
+# A complete set whose rank 1 has one point coordinate for two points.  The
+# audit of rank 1 says so, and the cross-rank check, which would only say it
+# again, is skipped rather than run on it.
+add_test(NAME ume_serial_write_malformed_rank_0
+  COMMAND write_zone_mask_mesh --interior-points=2 --mype=0 --numpe=2
+    ${_ume_serial_dir}/malformed.00000.ume 1)
+add_test(NAME ume_serial_write_malformed_rank_1
+  COMMAND write_zone_mask_mesh --interior-points=2 --mype=1 --numpe=2
+    --pcoord-length=1 ${_ume_serial_dir}/malformed.00001.ume 1)
+set_tests_properties(
+  ume_serial_write_malformed_rank_0 ume_serial_write_malformed_rank_1
+  PROPERTIES FIXTURES_SETUP ume_serial_malformed_set)
+add_test(NAME ume_serial_malformed_rank
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_serial>
+    "-DARGS=--audit$<SEMICOLON>${_ume_serial_dir}/malformed.00000.ume$<SEMICOLON>${_ume_serial_dir}/malformed.00001.ume"
+    -DSTATUS=1
+    "-DEXPECT=Audit of rank 1\n  \\[array lengths\\] pcoord has 1 entries for 2 points\n.*Cross-rank check skipped: rank 1 has arrays of the wrong length"
+    "-DREJECT=Cross-rank check\n"
+    ${_exit_status_check})
+set_tests_properties(ume_serial_malformed_rank PROPERTIES
+  FIXTURES_REQUIRED ume_serial_malformed_set TIMEOUT 90)
 # A file that is not a mesh at all: its text read as a length asks for more
 # memory than there is, and the exception has to end in a message and exit 1.
 # AddressSanitizer aborts on that allocation instead of throwing.
@@ -1163,6 +1185,24 @@ add_test(NAME partition_truncated_mesh
     ${_exit_status_check})
 set_tests_properties(partition_truncated_mesh PROPERTIES
   FIXTURES_REQUIRED ume_serial_meshes)
+
+# So is one with an array of the wrong length: two points with one coordinate.
+# It is refused on reading, naming the array, before the method indexes it.
+add_test(NAME partition_write_short_pcoord_mesh
+  COMMAND write_zone_mask_mesh --interior-points=2 --pcoord-length=1
+    ${_ume_serial_dir}/short-pcoord.00000.ume 1)
+set_tests_properties(partition_write_short_pcoord_mesh PROPERTIES
+  FIXTURES_SETUP partition_short_pcoord_mesh)
+add_test(NAME partition_short_pcoord_mesh
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>2$<SEMICOLON>--no-write$<SEMICOLON>${_ume_serial_dir}/short-pcoord.00000.ume"
+    -DSTATUS=3
+    "-DEXPECT=ume_partition: \"[^\"]*/short-pcoord\\.00000\\.ume\" is not a usable mesh:\n  pcoord has 1 entries for 2 points\n"
+    "-DREJECT=Method "
+    ${_exit_status_check})
+set_tests_properties(partition_short_pcoord_mesh PROPERTIES
+  FIXTURES_REQUIRED partition_short_pcoord_mesh)
 
 add_test(NAME partition_split
   COMMAND ume_partition --ranks 3 --method slab-x --audit --global-ids

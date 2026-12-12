@@ -37,11 +37,15 @@
 
 #include "Ume/SOA_Idx_Mesh.hh"
 #include <iosfwd>
+#include <string>
+#include <vector>
 
 namespace Ume {
 namespace SOA_Idx {
 
-//! Which groups of checks `audit` should run
+/*! Which groups of checks `audit` should run.  Whatever is switched on, the
+    audit first checks the lengths of the stored arrays
+    (`array_length_problems`) and stops there if one is wrong. */
 struct Audit_Options {
   /*! Connectivity: the index ranges of every stored map, and the relations
       between them (`m:s>s2`/`s3`/`s4`/`s5`, side-corner-zone-face agreement,
@@ -82,6 +86,15 @@ struct Audit_Result {
 //! Check the internal consistency of `mesh`, writing problems to `os`
 Audit_Result audit(
     Mesh const &mesh, std::ostream &os, Audit_Options const &opts = {});
+
+/*! The stored arrays of `mesh` that do not have one entry per entity, the
+    entities whose `local_size()` is outside `[0, size()]`, and those whose
+    four copy-record arrays differ in length, one message each (`m:s>z has 10
+    entries for 864 sides`).  A `.ume` file stores each array with its own
+    length, so anything that indexes the maps of a mesh read from a file by
+    entity needs this to be empty first.  `audit` runs it before anything
+    else. */
+std::vector<std::string> array_length_problems(Mesh const &mesh);
 
 } // namespace SOA_Idx
 } // namespace Ume

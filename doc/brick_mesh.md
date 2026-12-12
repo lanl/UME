@@ -341,6 +341,18 @@ check prints.  Together they cover every map the mesh carries: the stored ones
 derives from them (`m:c>s`, `m:z>c`, `m:z>p`, `m:z>pz`, `m:p>zs`, `m:p>rc`),
 the masks they are read with, and the parallel bookkeeping in each `Entity`.
 
+#### Lengths (always run)
+
+Before any group, the audit checks that every stored array indexed by entity
+has one entry per entity (`pcoord`, the stored maps and each entity's
+`comm_type`, against the entity's `size()`, which is the mask's length), that
+each entity's four copy-record arrays (`cpy_idx`, `src_pe`, `src_idx`,
+`ghost_mask`) have one length, and that its `local_size()` is within
+`[0, size()]`.  A `.ume` file stores each array with its own length and
+`Mesh::read` does not compare them.  An array of the wrong length is reported
+with both lengths (`m:s>z has 10 entries for 864 sides`), and the audit stops
+there: every other group, and the census, indexes these arrays by entity.
+
 #### Topology
 
 Every map entry is in range.  Two stronger conditions that the lazy derivations
@@ -405,11 +417,10 @@ geometry checks do not depend on how the zone-to-corner map is filtered.
 
 #### Parallel
 
-This group checks the `Entity` communication records: matching array lengths,
-comm types in range and `GHOST` above `local_size()`, copy records naming a
-local index and another rank (or this rank, when the entity is itself a
-`SOURCE`, as the reference files record it), and neighbor lists whose elements
-are local indices.  Only one partition is present, so this is what can be
+This group checks the `Entity` communication records: comm types in range and
+`GHOST` above `local_size()`, copy records naming a local index and another
+rank (or this rank, when the entity is itself a `SOURCE`, as the reference
+files record it), and neighbor lists whose elements are local indices.  Only one partition is present, so this is what can be
 checked without the others.
 
 #### Census (opt-in)
@@ -454,10 +465,12 @@ the serial one, the unit-vector check skips shared boundary points.
 
 ### How the audit is tested
 
-The `[audit]` tests in `test/test_brick.cc` are four test cases, named here as
+The `[audit]` tests in `test/test_brick.cc` are six test cases, named here as
 the file names them:
 
 - "a generated brick is clean" audits a sweep of generated meshes.
+- "a facet whose second side is a ghost still has two sides" ghosts a zone
+  the way a decomposition does and expects no `(face, edge)` count failure.
 - "the iota maps are checked" passes a consistent set of iotas and catches
   two inconsistent ones.
 - "corruption is detected" breaks one thing per section (a map entry, a ring,
@@ -466,6 +479,10 @@ the file names them:
 - "the reference meshes' conventions are accepted" covers the -1 on a phantom
   side's `m:s>s5` and a shared entity that records its own rank as its
   source.  Each section has a negative control.
+- "an array of the wrong length is reported" shortens a map, lengthens one,
+  shortens `pcoord`, `comm_type` and a copy record, and puts a `local_size()`
+  above `size()`, and expects the length check to name the array and the audit
+  to stop after it.
 
 A map that would index out of bounds is expected to *disable* the `derived`
 and `geometry` groups, which would otherwise run into undefined behavior; the

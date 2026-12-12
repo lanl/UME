@@ -940,3 +940,58 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
     CHECK_THAT(report.str(), Catch::Matchers::ContainsSubstring("comm types"));
   }
 }
+
+/* A .ume file stores each array with its own length.  An array of the wrong
+   length is reported by name, and nothing that would index it runs: the
+   length check is the only one. */
+TEST_CASE("audit: an array of the wrong length is reported", "[brick][audit]") {
+  Mesh mesh;
+  Ume::attach_serial_transport(mesh);
+  Brick::build(audit_spec(), mesh);
+  int const nsides = mesh.sides.size(), ncorners = mesh.corners.size();
+  int const npoints = mesh.points.size(), nzones = mesh.zones.size();
+  std::string expected;
+
+  SECTION("a short map") {
+    mesh.ds->access_intv("m:s>z").resize(10);
+    expected = "m:s>z has 10 entries for " + std::to_string(nsides) + " sides";
+  }
+  SECTION("a long map") {
+    mesh.ds->access_intv("m:c>z").push_back(0);
+    expected = "m:c>z has " + std::to_string(ncorners + 1) + " entries for " +
+        std::to_string(ncorners) + " corners";
+  }
+  SECTION("a short coordinate array") {
+    mesh.ds->access_vec3v("pcoord").resize(static_cast<size_t>(npoints - 1));
+    expected = "pcoord has " + std::to_string(npoints - 1) + " entries for " +
+        std::to_string(npoints) + " points";
+  }
+  SECTION("a short comm_type") {
+    mesh.sides.comm_type.pop_back();
+    expected = "side comm_type has " + std::to_string(nsides - 1) +
+        " entries for " + std::to_string(nsides) + " sides";
+  }
+  SECTION("copy records of two lengths") {
+    mesh.corners.src_pe.push_back(0);
+    expected = "corners: copy records disagree in length (cpy_idx 0, src_pe "
+               "1, src_idx 0, ghost_mask 0)";
+  }
+  SECTION("a local_size above size") {
+    mesh.zones.resize(nzones + 1, nzones, 0);
+    expected = "zones: local_size " + std::to_string(nzones + 1) +
+        " is not within [0, " + std::to_string(nzones) + "]";
+  }
+
+  SOA_Idx::Audit_Options opts;
+  opts.census = true;
+  std::ostringstream report;
+  auto const res = SOA_Idx::audit(mesh, report, opts);
+  INFO(report.str());
+  CHECK_FALSE(res.ok());
+  CHECK(res.checks == 1);
+  CHECK(res.problems == 1);
+  CHECK_THAT(report.str(),
+      Catch::Matchers::ContainsSubstring("[array lengths] " + expected + "\n"));
+  CHECK_THAT(report.str(),
+      Catch::Matchers::ContainsSubstring("[every other group] skipped"));
+}

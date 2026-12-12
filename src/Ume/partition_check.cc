@@ -16,10 +16,12 @@
 #include "Ume/partition_check.hh"
 #include "Ume/CSR.hh"
 #include "Ume/Decompose.hh"
+#include "Ume/mesh_audit.hh"
 #include <algorithm>
 #include <array>
 #include <ostream>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace Ume {
@@ -318,6 +320,7 @@ private:
   //! list on rank `r` that `check_neighbors` accepts, until `enough()`
   template <class Fn> void for_each_pair(Fn const &fn);
 
+  bool lengths_ok();
   bool ranks_line_up();
   void check_neighbors();
   void check_pairing();
@@ -376,6 +379,22 @@ Comm::Neighbor const *Checker::counterpart(
     found = &nbr;
   }
   return found;
+}
+
+/*! Every check indexes the stored arrays of every mesh by entity, so they
+    have to have their lengths first; see `SOA_Idx::array_length_problems`. */
+bool Checker::lengths_ok() {
+  start("every mesh's arrays have their lengths");
+  if (serial_ != nullptr)
+    for (std::string const &p : SOA_Idx::array_length_problems(*serial_))
+      bad() << "the serial mesh: " << p << '\n';
+  for (int r = 0; r < n_; ++r)
+    for (std::string const &p :
+        SOA_Idx::array_length_problems(*ranks_[static_cast<std::size_t>(r)]))
+      bad() << "rank " << r << ": " << p << '\n';
+  bool const ok = hits_ == 0;
+  finish();
+  return ok;
 }
 
 bool Checker::ranks_line_up() {
@@ -896,9 +915,6 @@ void Checker::check_ghost_records() {
       Entity const &se = entity(*serial_, k);
       Entity_Layout const &l = *d_->layouts()[static_cast<std::size_t>(k)];
       std::size_t const nrec = e.cpy_idx.size();
-      if (e.src_pe.size() != nrec || e.src_idx.size() != nrec ||
-          e.ghost_mask.size() != nrec)
-        continue; // mesh_audit's "communication array lengths"
       for (std::size_t i = 0; i < nrec && !enough(); ++i) {
         int const gl = e.cpy_idx[i];
         if (gl < e.local_size() || gl >= e.size())
@@ -935,7 +951,7 @@ void Checker::check_pairing_by_index() {
 }
 
 Check_Result Checker::run_against_decomposition() {
-  if (!ranks_line_up() || !sizes_match())
+  if (!lengths_ok() || !ranks_line_up() || !sizes_match())
     return res_;
   check_ghost_sets();
   check_maps();
@@ -946,7 +962,7 @@ Check_Result Checker::run_against_decomposition() {
 }
 
 Check_Result Checker::run() {
-  if (!ranks_line_up())
+  if (!lengths_ok() || !ranks_line_up())
     return res_;
 
   id_.reserve(ranks_.size());

@@ -84,9 +84,20 @@ int main(int argc, char *argv[]) {
         }
 
         /* The cross-rank check needs the whole set of ranks; a partial set is
-           skipped rather than reported as a disagreement. */
+           skipped rather than reported as a disagreement.  So is a set with a
+           rank whose arrays are the wrong length: the audit above has said
+           which, and the check would only say it again. */
         int const numpe = ranks[0]->numpe;
-        if (numpe > 1 && static_cast<int>(ranks.size()) == numpe) {
+        bool const complete =
+            numpe > 1 && static_cast<int>(ranks.size()) == numpe;
+        auto const malformed =
+            std::ranges::find_if(ranks, [](Mesh_Ptr const &m) {
+              return !array_length_problems(*m).empty();
+            });
+        if (complete && malformed != ranks.end()) {
+          std::cout << "\nCross-rank check skipped: rank " << (*malformed)->mype
+                    << " has arrays of the wrong length" << std::endl;
+        } else if (complete) {
           std::vector<Mesh const *> all;
           all.reserve(ranks.size());
           for (Mesh_Ptr const &m : ranks)

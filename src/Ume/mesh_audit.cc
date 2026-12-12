@@ -18,9 +18,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <ostream>
 #include <span>
+#include <string>
+#include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace Ume {
@@ -141,6 +145,7 @@ private:
   void compare_map(char const *const name, char const *const what,
       INTRR const &have, std::vector<Row<2>> &want, int const n);
 
+  bool lengths();
   void ranges(bool const report);
   void connectivity();
   void iota_maps();
@@ -214,6 +219,18 @@ void Auditor::list(std::ostream &os, std::span<int const> v) const {
   if (shown < v.size())
     os << " ...";
   os << '}';
+}
+
+/* -------------------------------- lengths -------------------------------- */
+
+/*! `array_length_problems`, as a check.  Returns whether there were none. */
+bool Auditor::lengths() {
+  start("array lengths");
+  std::vector<std::string> const problems = array_length_problems(m_);
+  for (std::string const &p : problems)
+    bad() << p << '\n';
+  finish();
+  return problems.empty();
 }
 
 /* -------------------------------- ranges --------------------------------- */
@@ -807,11 +824,6 @@ void Auditor::masks() {
            Kind{"corner", &m_.corners}, Kind{"side", &m_.sides},
            Kind{"iota", &m_.iotas}}) {
     int const n = k.entity->size(), l = k.entity->local_size();
-    if (l < 0 || l > n) {
-      bad() << k.name << "s: local_size " << l << " is not within [0, " << n
-            << "]\n";
-      continue;
-    }
     for (int i = 0; i < n && !enough(); ++i) {
       if (i >= l && k.entity->mask[i] != 0)
         bad() << k.name << ' ' << i << " is a ghost (>= local_size " << l
@@ -1122,22 +1134,6 @@ void Auditor::parallel() {
       {"face", &m_.faces}, {"zone", &m_.zones}, {"corner", &m_.corners},
       {"side", &m_.sides}, {"iota", &m_.iotas}}};
 
-  start("communication array lengths");
-  for (auto const &k : kinds) {
-    Entity const &e = *k.entity;
-    size_t const n = static_cast<size_t>(e.size());
-    if (e.comm_type.size() != n)
-      bad() << k.name << "s: " << e.comm_type.size() << " comm types for " << n
-            << " entities\n";
-    if (e.src_pe.size() != e.cpy_idx.size() ||
-        e.src_idx.size() != e.cpy_idx.size() ||
-        e.ghost_mask.size() != e.cpy_idx.size())
-      bad() << k.name << "s: copy records disagree in length (cpy_idx "
-            << e.cpy_idx.size() << ", src_pe " << e.src_pe.size()
-            << ", src_idx " << e.src_idx.size() << ", ghost_mask "
-            << e.ghost_mask.size() << ")\n";
-  }
-
   start("comm types");
   for (auto const &k : kinds) {
     Entity const &e = *k.entity;
@@ -1330,6 +1326,11 @@ void Auditor::census() {
 }
 
 Audit_Result Auditor::run() {
+  /* Every group, the census included, indexes these arrays by entity. */
+  if (!lengths()) {
+    skip("every other group", "the arrays above have the wrong length");
+    return res_;
+  }
   ranges(opt_.topology);
   if (opt_.topology) {
     connectivity();
@@ -1373,6 +1374,51 @@ Audit_Result Auditor::run() {
 Audit_Result audit(
     Mesh const &mesh, std::ostream &os, Audit_Options const &opts) {
   return Auditor{mesh, os, opts}.run();
+}
+
+/* `size()` is the mask's length, so the masks agree by definition. */
+std::vector<std::string> array_length_problems(Mesh const &mesh) {
+  Kind const points{"point", &mesh.points}, edges{"edge", &mesh.edges},
+      faces{"face", &mesh.faces}, zones{"zone", &mesh.zones},
+      corners{"corner", &mesh.corners}, sides{"side", &mesh.sides},
+      iotas{"iota", &mesh.iotas};
+  //! The stored maps, each with the entity it has one entry per
+  std::pair<char const *, Kind> const maps[]{{"m:e>p1", edges},
+      {"m:e>p2", edges}, {"m:f>z1", faces}, {"m:f>z2", faces}, {"m:s>z", sides},
+      {"m:s>p1", sides}, {"m:s>p2", sides}, {"m:s>e", sides}, {"m:s>f", sides},
+      {"m:s>c1", sides}, {"m:s>c2", sides}, {"m:s>s2", sides},
+      {"m:s>s3", sides}, {"m:s>s4", sides}, {"m:s>s5", sides},
+      {"m:c>p", corners}, {"m:c>z", corners}, {"m:a>z", iotas},
+      {"m:a>f", iotas}, {"m:a>p", iotas}, {"m:a>e", iotas}, {"m:a>s", iotas}};
+
+  std::vector<std::string> out;
+  auto check = [&out](std::string_view const name, size_t const length,
+                   Kind const &of) {
+    int const n = of.entity->size();
+    if (length != static_cast<size_t>(n))
+      out.push_back(std::format(
+          "{} has {} entries for {} {}s", name, length, n, of.name));
+  };
+  check("pcoord", mesh.ds->caccess_vec3v("pcoord").size(), points);
+  for (auto const &[name, of] : maps)
+    check(name, mesh.ds->caccess_intv(name).size(), of);
+  for (Kind const &k : {points, edges, faces, zones, corners, sides, iotas}) {
+    Entity const &e = *k.entity;
+    int const n = e.size(), l = e.local_size();
+    if (l < 0 || l > n)
+      out.push_back(std::format(
+          "{}s: local_size {} is not within [0, {}]", k.name, l, n));
+    check(std::format("{} comm_type", k.name), e.comm_type.size(), k);
+    if (e.src_pe.size() != e.cpy_idx.size() ||
+        e.src_idx.size() != e.cpy_idx.size() ||
+        e.ghost_mask.size() != e.cpy_idx.size())
+      out.push_back(std::format("{}s: copy records disagree in length "
+                                "(cpy_idx {}, src_pe {}, src_idx {}, "
+                                "ghost_mask {})",
+          k.name, e.cpy_idx.size(), e.src_pe.size(), e.src_idx.size(),
+          e.ghost_mask.size()));
+  }
+  return out;
 }
 
 } // namespace SOA_Idx

@@ -305,6 +305,17 @@ int main(int argc, char *argv[]) {
           status = 3;
           return;
         }
+        /* Each array carries its own length in the file, and everything
+           below indexes them by entity. */
+        std::vector<std::string> const bad = array_length_problems(mesh);
+        if (!bad.empty()) {
+          std::cerr << "ume_partition: \"" << infile
+                    << "\" is not a usable mesh:\n";
+          for (std::string const &b : bad)
+            std::cerr << "  " << b << '\n';
+          status = 3;
+          return;
+        }
       }
       std::cout << "Read \"" << infile << "\"\n";
       mesh.print_stats(std::cout);

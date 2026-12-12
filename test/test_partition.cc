@@ -2591,7 +2591,7 @@ TEST_CASE(
           Part::check_decomposition(mesh, d, view(parts), report);
       INFO(report.str());
       CHECK(res.ok());
-      CHECK(res.checks == 6);
+      CHECK(res.checks == 7);
     }
 }
 
@@ -2863,9 +2863,54 @@ TEST_CASE(
       Part::check_decomposition(s.mesh, d, view(s.parts), report);
   INFO(report.str());
   CHECK(res.failed_checks == 1);
-  CHECK(res.checks == 2);
+  CHECK(res.checks == 3);
   CHECK_THAT(report.str(),
       Catch::Matchers::ContainsSubstring("the ranks are the decomposition's"));
+}
+
+/* A rank read from a file can carry an array of any length.  Both checks report
+   it and stop, rather than index it. */
+TEST_CASE("check: an array of the wrong length is reported and not read",
+    "[partition]") {
+  Split s;
+  REQUIRE(s.check().ok());
+  REQUIRE(s.check_by_index().ok());
+
+  std::string expected;
+  SECTION("on a rank") {
+    Mesh &rank = *s.parts[1];
+    rank.ds->access_intv("m:s>z").resize(10);
+    expected = "rank 1: m:s>z has 10 entries for " +
+        std::to_string(rank.sides.size()) + " sides";
+  }
+  SECTION("on the serial mesh") {
+    s.mesh.ds->access_intv("m:c>p").resize(10);
+    expected = "the serial mesh: m:c>p has 10 entries for " +
+        std::to_string(s.mesh.corners.size()) + " corners";
+  }
+  SECTION("a rank's comm_type") {
+    Mesh &rank = *s.parts[1];
+    rank.sides.comm_type.pop_back();
+    expected = "rank 1: side comm_type has " +
+        std::to_string(rank.sides.size() - 1) + " entries for " +
+        std::to_string(rank.sides.size()) + " sides";
+  }
+  SECTION("a rank's copy records") {
+    Mesh &rank = *s.parts[1];
+    REQUIRE(!rank.zones.src_pe.empty());
+    rank.zones.src_pe.pop_back();
+    expected = "rank 1: zones: copy records disagree in length";
+  }
+
+  for (bool const by_index : {false, true}) {
+    INFO((by_index ? "check_decomposition" : "check_partitions"));
+    Part::Check_Result const res = by_index ? s.check_by_index() : s.check();
+    INFO(s.last_report);
+    CHECK_FALSE(res.ok());
+    CHECK(res.checks == 1);
+    CHECK(res.problems == 1);
+    CHECK_THAT(s.last_report, Catch::Matchers::ContainsSubstring(expected));
+  }
 }
 
 /* -------------------------------- metrics --------------------------------- */

@@ -110,7 +110,7 @@ through to `Ume::initialize()`.
 | 0 | success |
 | 1 | a partition failed `--audit`, or an unexpected error |
 | 2 | the command line, the method, `--topology` or the input mesh was rejected |
-| 3 | a file cannot be opened, read or written |
+| 3 | a file cannot be opened, read or written, or the input mesh has an array of the wrong length |
 | 4 | a partition read back differs from the one written |
 | 5 | `--check` failed |
 
@@ -553,7 +553,10 @@ and still wrong.
 3. `ume_serial --audit part.00000.ume ...` does both from an unrelated program
    that reads the files back, short of what needs the serial mesh: the
    reassembly and `check_decomposition`.  Handed a *partial* set, it says so
-   and skips the cross-rank check; it does not fail it.
+   and skips the cross-rank check; it does not fail it.  It skips it as well
+   when a rank has an array of the wrong length, which that rank's audit has
+   already reported; both cross-rank checks also refuse such a mesh
+   before anything else, whoever calls them.
 4. The loopback transport runs every rank of a decomposition in one process and
    compares the partitioned gradient against the serial one.  It needs no MPI,
    no `mpiexec` and no files, so it runs in every build, over every method at
