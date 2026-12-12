@@ -888,7 +888,7 @@ bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
 
   auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
   auto const corner_vol = host_read(mesh.ds->caccess_dbla("corner_vol"));
-  auto const &point_norm = mesh.ds->caccess_vec3v("point_norm");
+  auto const point_norm = host_read(mesh.ds->caccess_vec3a("point_norm"));
   auto const &zmask = mesh.zones.mask;
   auto const &pmask = mesh.points.mask;
 

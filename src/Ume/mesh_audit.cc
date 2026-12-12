@@ -1005,7 +1005,7 @@ void Auditor::geometry() {
   auto const &side_surz = m_.ds->caccess_vec3v("side_surz");
   auto const corner_vol = host_read(m_.ds->caccess_dbla("corner_vol"));
   auto const csurf = host_read(m_.ds->caccess_vec3a("corner_csurf"));
-  auto const &point_norm = m_.ds->caccess_vec3v("point_norm");
+  auto const point_norm = host_read(m_.ds->caccess_vec3a("point_norm"));
 
   start("pcoord is finite");
   for (int p = 0; p < pll_ && !enough(); ++p) {

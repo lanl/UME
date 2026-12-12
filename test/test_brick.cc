@@ -825,7 +825,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
     size_t const p = first(mesh.points.mask, [](short m) { return m < 0; });
     size_t const c = first(mesh.corners.mask, [](short m) { return m >= 1; });
     size_t const s = first(mesh.sides.mask, [](short m) { return m >= 1; });
-    mesh.ds->access_vec3v("point_norm")[p] = Vec3(nan);
+    Ume::host_write(mesh.ds->access_vec3a("point_norm"))(p) = Vec3(nan);
     Ume::host_write(mesh.ds->access_vec3a("corner_csurf"))(c) = Vec3(nan);
     mesh.ds->access_vec3v("side_surz")[s] = Vec3(nan);
 

@@ -91,12 +91,12 @@ bool Points::VAR_point_norm::init_() const {
   auto const &side_surz{caccess_vec3v("side_surz")};
   auto const &smask{sides().mask};
   auto const &pmask{points().mask};
-  auto &point_norm = mydata_vec3v();
+  auto &point_norm = mydata_vec3a();
 
-  point_norm.resize(pll, Vec3(0.0));
-
-  Kokkos::View<Vec3 *, HostSpace> h_point_norm_k(
-      point_norm.data(), point_norm.size());
+  /* Every element is about to be accumulated into from zero, by a kernel
+     that runs on the host: sized and zeroed on the host side.  The device
+     side is brought up to date when a kernel next reads it. */
+  auto const h_point_norm_k = Ume::array_realloc_host(point_norm, pll);
   Kokkos::View<const Vec3 *, HostSpace> h_side_surz(
       side_surz.data(), side_surz.size());
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
@@ -120,10 +120,13 @@ bool Points::VAR_point_norm::init_() const {
      parallel sum. */
   points().gathscat(Comm::Op::SUM, point_norm);
 
+  /* Ask for the host side again rather than keep the view from before the
+     exchange: the gathscat is what last wrote it. */
+  auto const h_point_norm = Ume::host_write(point_norm);
   Kokkos::parallel_for("normalize_point_norm",
       Kokkos::RangePolicy<HostExecSpace>(0, pl), [&](const int p) {
         if (h_pmask(p) < 0) {
-          normalize(h_point_norm_k(p));
+          normalize(h_point_norm(p));
         }
       });
 

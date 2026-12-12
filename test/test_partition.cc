@@ -2287,7 +2287,7 @@ TEST_CASE("audit: a shared boundary point is not held to part of its normal",
         SOA_Idx::audit(*part, report, SOA_Idx::Audit_Options{}).ok();
     INFO(report.str());
     CHECK(ok);
-    auto const &norm = part->ds->caccess_vec3v("point_norm");
+    auto const norm = Ume::host_read(part->ds->caccess_vec3a("point_norm"));
     for (int p = 0; p < part->points.local_size(); ++p)
       if (part->points.mask[static_cast<std::size_t>(p)] < 0 &&
           !(vectormag(norm[static_cast<std::size_t>(p)]) > 0.5))
