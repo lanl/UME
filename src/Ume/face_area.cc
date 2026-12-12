@@ -20,11 +20,13 @@
 namespace Ume {
 
 using Mesh = SOA_Idx::Mesh;
-using DBLV_T = DS_Types::DBLV_T;
+using DBLA_T = DS_Types::DBLA_T;
 
-void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
-  auto const &side_type = mesh.sides.mask;
-  auto const &face_comm_type = mesh.faces.comm_type;
+void calc_face_area(Mesh &mesh, DBLA_T &face_area) {
+  /* The masks are host vectors with device copies that are uploaded once and
+     kept until the masks change. */
+  auto const side_type = mesh.sides.device_mask();
+  auto const face_comm_type = mesh.faces.device_comm_type();
   /* m:s>f, m:s>s2 and side_surz are array fields, so the kernel reads their
      device sides directly, copied from the host side only when that was
      modified since. */
@@ -34,21 +36,10 @@ void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
 
   int const sl = mesh.sides.local_size();
 
-  std::fill(face_area.begin(), face_area.end(), 0.0);
-
-  Kokkos::View<double *, HostSpace> h_face_area(
-      face_area.data(), face_area.size());
-  Kokkos::View<const short *, HostSpace> h_side_type(
-      side_type.data(), side_type.size());
-  Kokkos::View<const int *, HostSpace> h_face_comm_type(
-      face_comm_type.data(), face_comm_type.size());
-
-  auto d_face_area =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_face_area);
-  auto d_side_type =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_side_type);
-  auto d_face_comm_type =
-      Kokkos::create_mirror_view_and_copy(DevExecMemSpace(), h_face_comm_type);
+  /* The output is an array the caller sized, zeroed here on the device: every
+     element is about to be rewritten, so nothing is copied over first. */
+  auto const d_face_area = Ume::device_overwrite(face_area);
+  Kokkos::deep_copy(d_face_area, 0.0);
 
   Kokkos::parallel_for(
       "face_area", Kokkos::RangePolicy<DevExecSpace>(0, sl),
@@ -59,17 +50,16 @@ void calc_face_area(Mesh &mesh, DBLV_T &face_area) {
            static and symmetric, so the choice does not depend on which of the
            two another thread has reached. */
         int const s2 = s_to_s2_map(s);
-        if (d_side_type(s) >= 1 && (s <= s2 || d_side_type(s2) < 1)) {
+        if (side_type(s) >= 1 && (s <= s2 || side_type(s2) < 1)) {
           int const f = s_to_f_map(s);
-          if (d_face_comm_type(f) < 3) { // Internal or master face
+          if (face_comm_type(f) < 3) { // Internal or master face
             double const side_area = vectormag(surz(s)); // Flat area
             ume_atomic_add(&d_face_area(f), side_area);
           }
         }
       });
 
-  Kokkos::deep_copy(h_face_area, d_face_area);
-
+  /* On the device: the kernel left the device side newest. */
   mesh.faces.scatter(face_area);
 }
 

@@ -1705,9 +1705,9 @@ TEST_CASE(
   dopt.ghosts = Part::Ghost_Depth::NONE;
   Part::Decomposition const d = decompose(mesh, c, dopt);
   auto const src_s2s2 = Ume::host_index_map(*mesh.ds, "m:s>s2");
-  Ume::DS_Types::DBLV_T serial_area(
-      static_cast<std::size_t>(mesh.faces.size()));
+  Ume::DS_Types::DBLA_T serial_area("serial_area", mesh.faces.size());
   Ume::calc_face_area(mesh, serial_area);
+  auto const h_serial_area = Ume::host_read(serial_area);
 
   int cut = 0;
   for (int r = 0; r < c.nparts; ++r) {
@@ -1730,14 +1730,27 @@ TEST_CASE(
     check_rings(mesh, d, r, part);
 
     /* A COPY face gets its area from its SOURCE's rank, which is not here. */
-    Ume::DS_Types::DBLV_T area(static_cast<std::size_t>(part.faces.size()));
+    Ume::DS_Types::DBLA_T area("area", part.faces.size());
     Ume::calc_face_area(part, area);
-    for (int f = 0; f < part.faces.size(); ++f)
-      if (part.faces.comm_type[static_cast<std::size_t>(f)] !=
-          SOA_Idx::Entity::COPY)
-        CHECK(area[static_cast<std::size_t>(f)] ==
-            Catch::Approx(serial_area[static_cast<std::size_t>(
-                d.faces.global_index(r, f))]));
+    auto const first_wrong_area = [&] {
+      auto const h_area = Ume::host_read(area);
+      for (int f = 0; f < part.faces.size(); ++f)
+        if (part.faces.comm_type[static_cast<std::size_t>(f)] !=
+                SOA_Idx::Entity::COPY &&
+            h_area(f) !=
+                Catch::Approx(h_serial_area(d.faces.global_index(r, f))))
+          return f;
+      return -1;
+    };
+    CHECK(first_wrong_area() == -1);
+    /* Positive control: one changed face is found, which also shows that
+       some face was compared. */
+    auto const compared = std::ranges::find_if(part.faces.comm_type,
+        [](int const t) { return t != SOA_Idx::Entity::COPY; });
+    REQUIRE(compared != part.faces.comm_type.end());
+    int const f0 = static_cast<int>(compared - part.faces.comm_type.begin());
+    Ume::host_write(area)(f0) += 1.0;
+    CHECK(first_wrong_area() == f0);
   }
   CHECK(cut > 0);
 }
