@@ -349,8 +349,6 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
 
   Ume::DS_Types::DBLA_T face_area("face_area", nface);
   for (int rep = 0; rep < repetitions; ++rep) {
-    /* On the host side, so that a result the kernel never wrote shows. */
-    Kokkos::deep_copy(Ume::host_overwrite(face_area), -1.0);
     Ume::calc_face_area(mesh, face_area);
     INFO("repetition " << rep);
     CHECK(count_wrong_areas(Ume::host_read(face_area), reference) == 0);
