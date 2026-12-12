@@ -88,8 +88,6 @@ int main(int argc, char *argv[]) {
   mype = comm.pe();
 #endif
 
-  /* A Mesh allocates Kokkos views, so Kokkos has to be up before one is
-     created and still up when it is destroyed. */
   Ume::initialize(argc, argv);
 
   /* From here on every exit goes through the one comm.stop() below: a failure

@@ -33,10 +33,8 @@ using Ume::skip_line;
 
 int read(std::istream &is, Mesh &m);
 
-/*! The body of txt2bin.
-    This is kept separate from main() so that every Mesh is destroyed before
-    Ume::finalize() runs: a Mesh now owns Kokkos views, which must be released
-    while Kokkos is still initialized. */
+/*! The body of txt2bin, so that every Mesh is destroyed before main()
+    calls Ume::finalize(). */
 static int run(char const *const infile, char const *const outfile) {
   double txt_read_time;
   Mesh m;
@@ -121,8 +119,6 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
-  /* A Mesh allocates Kokkos views, so Kokkos has to be up before one is
-     created and still up when the last one is destroyed. */
   Ume::initialize(argc, argv);
   int const retval = run(argv[1], argv[2]);
   Ume::finalize();
@@ -319,9 +315,6 @@ void read_sides(std::istream &is, Sides &sides, const int kksl, const int kksll,
   auto &p1 = sides.ds().access_intv("m:s>p1");
   auto &p2 = sides.ds().access_intv("m:s>p2");
   auto &e = sides.ds().access_intv("m:s>e");
-  /* m:s>f and m:s>s2 are array fields: filled element-wise on their host
-     sides, which host_write() hands out; the device sides are brought up to
-     date when a kernel next reads them. */
   auto const f = Ume::host_write(sides.ds().access_inta("m:s>f"));
   auto &c1 = sides.ds().access_intv("m:s>c1");
   auto &c2 = sides.ds().access_intv("m:s>c2");
@@ -481,8 +474,6 @@ void read_corners(std::istream &is, Corners &corners, const int kkcl,
   corners.resize(kkcl, kkcll, kkcgl);
   auto &p = corners.ds().access_inta("m:c>p");
   auto &z = corners.ds().access_inta("m:c>z");
-  /* Filled element-wise on the host side; the device side is brought up to
-     date when a kernel next reads them. */
   auto const h_p = Ume::host_write(p);
   auto const h_z = Ume::host_write(z);
   for (int i = 0; i < kkcll; ++i) {

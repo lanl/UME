@@ -23,8 +23,7 @@
 
   With the environment variable UME_CHECKSUMS set to anything but "" or "0",
   each rank prints a line per output of the run -- the two gradient pairs and
-  the face areas -- once every timed section is over, so that the host reads
-  they take do not count against any timing:
+  the face areas -- once every timed section is over:
 
       checksum PE<pe> <output> n=<count> sum=<weighted sum> hash=<hex>
 
@@ -447,10 +446,8 @@ void print_checksum(int const mype, char const *const name, Field const &field);
 
 } // namespace
 
-/*! The body of ume_mpi.
-    This is kept separate from main() so that the Mesh is destroyed before
-    Ume::finalize() runs: a Mesh owns Kokkos views, which must be released
-    while Kokkos is still initialized. */
+/*! The body of ume_mpi, so that the Mesh and every array field are
+    destroyed before main() calls Ume::finalize(). */
 static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
   /* The early returns below are safe only because they fail alike on every
      rank. */
@@ -661,7 +658,7 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
     std::cout << "Computing face areas..." << std::endl;
 
   /* Do a face area computation on the mesh making use of the MPI comm
-   * stencil, into a result array sized to the faces. */
+   * stencil. */
   DBLA_T face_area("face_area", mesh.faces.size());
   Ume::Timer face_time;
   Ume::calc_face_area(mesh, face_area);
@@ -697,8 +694,7 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
     }
   }
 
-  /* After every timed section: on the host, these read the outputs, which
-     for an array field would sync it. */
+  /* Outside the timed sections: host_read() syncs each output to the host. */
   if (checksums_requested()) {
     print_checksum(comm.pe(), "zgrad", zgrad);
     print_checksum(comm.pe(), "pgrad", pgrad);
@@ -725,16 +721,14 @@ static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
 }
 
 int main(int argc, char *argv[]) {
-  /* Initialize MPI and instantiate the MPI Transport. */
   Ume::Comm::MPI comm(&argc, &argv);
 
-  /* Initialize Kokkos and the memory pool. This should happen right
-   * after the call to MPI_Init for best performance, and before parse_args:
-   * it strips the --kokkos-* arguments, which parse_args would reject. */
+  /* Initialize Kokkos and the memory pool, before parse_args: it strips the
+   * --kokkos-* arguments, which parse_args would reject. */
   Ume::initialize(argc, argv);
 
-  /* Leave main only through teardown() or comm.abort(): mpiexec reports a
-     rank that skips MPI_Finalize() as having died, even on --help. */
+  /* run() has to return here on every path but comm.abort(): mpiexec reports
+     a rank that skips MPI_Finalize() as having died, even on --help. */
   auto teardown = [&comm](int status) {
     Ume::finalize();
     comm.stop();
@@ -851,15 +845,11 @@ void report_stencil_diffs(Mesh const &mesh, int const &centered_zone_index,
   }
 }
 
-/* Whether UME_CHECKSUMS asks for the per-rank checksums of the outputs: set
-   to anything but "" or "0". */
 bool checksums_requested() {
   char const *const value = std::getenv("UME_CHECKSUMS");
   return value != nullptr && *value != '\0' && std::string_view{value} != "0";
 }
 
-/* The components of an output element, for the checksums: a scalar output
-   has one, a Vec3 output three. */
 constexpr int num_components(double) { return 1; }
 constexpr int num_components(VEC3_T const &) { return 3; }
 double component(double const v, int) { return v; }
@@ -868,8 +858,7 @@ double component(VEC3_T const &v, int const k) { return v[k]; }
 /* Print rank `mype`'s checksum line for the output `field`: its element
    count, its weighted sum and a hash of its bit patterns (see the file
    comment).  The whole line is written with one call, so that the ranks'
-   lines cannot interleave.  host_read() makes this work for an array field
-   as well as a std::vector one. */
+   lines cannot interleave. */
 template <class Field>
 void print_checksum(
     int const mype, char const *const name, Field const &field) {

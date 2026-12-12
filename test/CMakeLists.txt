@@ -21,11 +21,9 @@ endif()
 
 # UME standard tests
 
-# custom_main.cc, not Catch2WithMain: the Datastore holds Kokkos views now, so
-# the comm tests allocate one and Kokkos has to be up. Without it, constructing
-# a view aborts with "is being constructed before initialize() has been
-# called". Ume::initialize does not touch MPI -- Comm::MPI still does its own
-# MPI_Init -- so the MPI cases below are unaffected.
+# custom_main.cc, not Catch2WithMain: some of these tests construct array
+# fields, which need Kokkos initialized first.  Ume::initialize leaves MPI to
+# Comm::MPI.
 add_executable(ume_tests
   test_comm_buffers.cc
   test_datastore.cc
@@ -403,9 +401,9 @@ function(add_scale_mesh_stitch_test name expected)
     COMMAND ${CMAKE_COMMAND}
       -DPROGRAM=$<TARGET_FILE:point_mesh>
       "-DARGS=print$<SEMICOLON>${_output}"
-      # These helpers initialize Kokkos, which warns about an unset
-      # OMP_PROC_BIND on stdout; the expected output is anchored, so keep it
-      # quiet.
+      # point_mesh initializes Kokkos, which warns about an unset
+      # OMP_PROC_BIND on stderr; the check matches stderr after stdout against
+      # an anchored pattern, so keep it quiet.
       -DENV=OMP_PROC_BIND=false
       -DSTATUS=0
       "-DEXPECT=^${expected}$"
@@ -437,9 +435,10 @@ target_compile_definitions(entity_mesh PRIVATE ${COMMON_COMPILE_DEFINITIONS})
 # copied half had mask 0, which every kernel skips, and no subsets, and the
 # offset turned each sentinel into the original's last entity: a boundary
 # face's missing second zone, `m:f>z2 == -1`, became a zone of the original.
-# The view-backed (INTA_T) maps had their own copy of that offset, without the
-# sentinel check, which the -1 in `m:c>z` shows.  The expected lines are entity_mesh's mesh doubled along x by hand.  The
-# output is removed before the stitch, as for the point meshes above.
+# The -1 in `m:c>z`, an INTA_T map, checks the INTA_T overload of
+# update_entity too.  The expected lines are entity_mesh's mesh doubled along
+# x by hand.  The output is removed before the stitch, as for the point meshes
+# above.
 set(_entity_lines
   "points lsize 4 size 4"
   "points mask: 1 -1 1 -1"
@@ -513,8 +512,7 @@ add_test(NAME scale_mesh_stitched_entities
   COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:entity_mesh>
     "-DARGS=print$<SEMICOLON>${_entity_output}"
-    # entity_mesh initializes Kokkos, which warns about an unset OMP_PROC_BIND
-    # on stdout; the expected output is anchored, so keep it quiet.
+    # OMP_PROC_BIND for the reason add_scale_mesh_stitch_test gives.
     -DENV=OMP_PROC_BIND=false
     -DSTATUS=0
     "-DEXPECT=^${_entity_expected}[\r\n]*$"
@@ -709,12 +707,11 @@ endif()
 # unchecked write left an empty file, which the verification read then took
 # for a mesh (and a Debug build stopped at an assertion in it).
 # txt2bin_output_on_full_disk converts to /dev/full, which opens and then
-# fails every write with ENOSPC, as a full disk does.  It used to set a zero
-# file-size limit instead, as scale_mesh_output_over_size_limit does, but a
-# limit applies to the whole process: on an MI300A (ROCm 6.4.2) a file the
-# HIP runtime writes during Kokkos' start-up fell under it too, and the run
-# died with "LLVM ERROR: IO failure on output stream: File too large" instead
-# of reporting the failed write.  Without the check after the write, the run
+# fails every write with ENOSPC, as a full disk does.  A zero file-size limit,
+# as scale_mesh_output_over_size_limit uses, covers the whole process: on an
+# MI300A (ROCm 6.4.2) a file the HIP runtime writes during Kokkos' start-up
+# fell under it, and the run died with "LLVM ERROR: IO failure on output
+# stream: File too large".  Without the check after the write, the run
 # exits 2 instead, from the verification read of /dev/full's zeros.
 # txt2bin_point_mesh, the same conversion to a regular file, is the control.
 set(_txt2bin_dir ${CMAKE_CURRENT_BINARY_DIR}/txt2bin_meshes)

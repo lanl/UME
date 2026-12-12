@@ -1,4 +1,4 @@
-# The minimum versions, Kokkos 4.7.1 and CUDA 13.2, and why: doc/testing.md.
+# Why these minimum versions: doc/testing.md, "Minimum versions".
 find_package(Kokkos 4.7.1 REQUIRED)
 message(STATUS "Found Kokkos: ${Kokkos_DIR} (version \"${Kokkos_VERSION}\")")
 
