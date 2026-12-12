@@ -4,7 +4,7 @@
 spack:
   specs:
   - 'cmake@3.20:'
-  - 'kokkos@4.6: +openmp +serial cxxstd=20'
+  - 'kokkos@4.7.1: +openmp +serial cxxstd=20'
   - openmpi
   - 'catch2@3:'
   - metis

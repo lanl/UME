@@ -33,7 +33,7 @@ some example driver executables.
 | Package | Version | Needed | CMake option | Without it |
 |---|---|---|---|---|
 | [CMake](https://cmake.org) | 3.20 or later | always | | |
-| [Kokkos](https://kokkos.org) | 4.6 or later | always | | |
+| [Kokkos](https://kokkos.org) | 4.7.1 or later | always | | |
 | A threads library | | always | | |
 | MPI | | no | `USE_MPI=YES` | `ume_mpi` is not built |
 | [Catch2](https://github.com/catchorg/Catch2) | 3 or later | unless switched off | `USE_CATCH2=NO` | no tests |
@@ -43,9 +43,10 @@ some example driver executables.
 | [Doxygen](https://www.doxygen.nl) | | no | none: used if found | no `doxygen` target |
 | [libhugetlbfs](https://github.com/libhugetlbfs/libhugetlbfs) | | no | `UME_HUGEPAGES=YES` | |
 
-A Kokkos built with its CUDA backend needs the CUDA toolkit as well, and
-Doxygen draws its diagrams with `dot` from
-[Graphviz](https://graphviz.org) if that is installed.
+A Kokkos built with its CUDA backend needs the CUDA toolkit as well,
+13.2 or later. `doc/testing.md` explains both minimums, and lists the
+stacks UME has been validated on. Doxygen draws its diagrams with `dot`
+from [Graphviz](https://graphviz.org) if that is installed.
 
 The files in `cmake/pkgs/` are what find these packages, and are the
 authority on this table. Four of the packages have no option: a build
