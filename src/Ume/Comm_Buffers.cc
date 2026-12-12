@@ -29,9 +29,10 @@ namespace Ume {
 namespace Comm {
 
 template <class T>
-Buffers<T>::Buffers(
-    Neighbors const &neighs, DeviceMirror<size_t> const *const device_map)
-    : remotes{neighs.size()}, device_map_{device_map} {
+Buffers<T>::Buffers(Neighbors const &neighs,
+    DeviceMirror<size_t> const *const device_map, bool const unique_per_remote)
+    : remotes{neighs.size()}, device_map_{device_map},
+      unique_per_remote_{unique_per_remote} {
   auto const entries_per_elem = DS_Type_Info<T>::elem_len;
   size_t count{0};
   for (size_t ni = 0; ni < neighs.size(); ++ni) {
@@ -180,7 +181,7 @@ template <class T> void Buffers<T>::pack(T const &field) {
 
 template <class T> void Buffers<T>::unpack(T &field, Op op) {
   if constexpr (Rank1DualView<T>) {
-    if (field.need_sync_host()) {
+    if (unique_per_remote_ && field.need_sync_host()) {
       unpack_device(field, op);
       return;
     }

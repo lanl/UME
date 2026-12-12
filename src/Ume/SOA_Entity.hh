@@ -20,6 +20,7 @@
 #include "Ume/Datastore.hh"
 #include "Ume/device_mirror.hh"
 #include <iosfwd>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <vector>
@@ -203,6 +204,8 @@ struct Entity {
   void neighbors_changed() {
     cpy_map_mirror_.invalidate();
     src_map_mirror_.invalidate();
+    cpys_unique_.reset();
+    srcs_unique_.reset();
   }
   ///@}
 
@@ -228,6 +231,10 @@ private:
   DeviceMirror<int> comm_type_mirror_;
   DeviceMirror<size_t> cpy_map_mirror_;
   DeviceMirror<size_t> src_map_mirror_;
+  /* Comm::elements_unique_per_remote() of myCpys and of mySrcs, worked out at
+     the first exchange after neighbors_changed(). */
+  mutable std::optional<bool> cpys_unique_;
+  mutable std::optional<bool> srcs_unique_;
   //! The number of local (non-ghost) entities
   int lsize_ = 0;
 };

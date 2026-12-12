@@ -67,9 +67,12 @@ public:
       pack and unpack need the map on the device: given `device_map`, they take
       it from there, uploading it only when it is marked stale or changes
       length, rather than every time.  An Entity keeps one for each of its
-      neighbor lists. */
+      neighbor lists.  `unique_per_remote` says that
+      Comm::elements_unique_per_remote(neighs) holds; unpack() stays on the
+      host where it does not. */
   explicit Buffers(Neighbors const &neighs,
-      DeviceMirror<size_t> const *device_map = nullptr);
+      DeviceMirror<size_t> const *device_map = nullptr,
+      bool unique_per_remote = true);
   Buffers() = delete;
 
   /* You can write your own buffer pack/unpack functions using these
@@ -91,7 +94,8 @@ public:
   //! Scatter from buffer to field, combining field elements with Op
   /*! You may be getting values for a single element from multiple remotes, so
       Op is used to combine those with the existing value.  On the same side as
-      pack(), by the same rule. */
+      pack(), by the same rule, except on the host when a remote lists an
+      element twice: unpack_device()'s kernels would race. */
   void unpack(T &entity_field, Op op);
 
   //! pack() on the host, whatever the field is
@@ -102,11 +106,11 @@ public:
   void pack_device(T const &entity_field)
     requires Rank1DualView<T>;
   //! unpack() in device kernels, for an array field
-  /*! One kernel per remote, in remote order.  An entity appears at most once
-      in a remote's list, so no two entries of one kernel write the same
-      element, and an element that several remotes send combines their values
-      in remote order, as unpack_host() does: the results are the same, bit
-      for bit, with no atomics. */
+  /*! One kernel per remote, in remote order.  No remote may list an element
+      twice (Comm::elements_unique_per_remote()): then no two entries of one
+      kernel write the same element, and an element that several remotes send
+      combines their values in remote order, as unpack_host() does: the
+      results are the same, bit for bit, with no atomics. */
   void unpack_device(T &entity_field, Op op)
     requires Rank1DualView<T>;
 
@@ -135,6 +139,7 @@ private:
   DeviceMirror<size_t>::view_type device_b2e() const;
 
   DeviceMirror<size_t> const *device_map_;
+  bool unique_per_remote_;
 };
 
 } // namespace Comm

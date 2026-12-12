@@ -17,6 +17,7 @@
 #include "Ume/SOA_Idx_Mesh.hh"
 #include "Ume/utils.hh"
 #include <cassert>
+#include <optional>
 
 namespace Ume {
 
@@ -131,12 +132,23 @@ void Entity::resize(int const local, int const total, int const ghost) {
   neighbors_changed();
 }
 
+namespace {
+bool unique_per_remote(
+    Comm::Neighbors const &neighs, std::optional<bool> &cache) {
+  if (!cache)
+    cache = Comm::elements_unique_per_remote(neighs);
+  return *cache;
+}
+} // namespace
+
 template <typename FT> void Entity::gather(Comm::Op const op, FT &field) {
   assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
-  Comm::Buffers<FT> cpyBufs(myCpys, &cpy_map_mirror_);
-  Comm::Buffers<FT> srcBufs(mySrcs, &src_map_mirror_);
+  Comm::Buffers<FT> cpyBufs(
+      myCpys, &cpy_map_mirror_, unique_per_remote(myCpys, cpys_unique_));
+  Comm::Buffers<FT> srcBufs(
+      mySrcs, &src_map_mirror_, unique_per_remote(mySrcs, srcs_unique_));
   cpyBufs.pack(field);
   comm().exchange(cpyBufs, srcBufs); // send local copies to remote sources
   srcBufs.unpack(field, op);
@@ -146,8 +158,10 @@ template <typename FT> void Entity::scatter(FT &field) {
   assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
-  Comm::Buffers<FT> cpyBufs(myCpys, &cpy_map_mirror_);
-  Comm::Buffers<FT> srcBufs(mySrcs, &src_map_mirror_);
+  Comm::Buffers<FT> cpyBufs(
+      myCpys, &cpy_map_mirror_, unique_per_remote(myCpys, cpys_unique_));
+  Comm::Buffers<FT> srcBufs(
+      mySrcs, &src_map_mirror_, unique_per_remote(mySrcs, srcs_unique_));
   srcBufs.pack(field);
   comm().exchange(srcBufs, cpyBufs); // send local sources to remote copies
   cpyBufs.unpack(field, Comm::Op::OVERWRITE);
@@ -157,8 +171,10 @@ template <typename FT> void Entity::gathscat(Comm::Op const op, FT &field) {
   assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
-  Comm::Buffers<FT> cpyBufs(myCpys, &cpy_map_mirror_);
-  Comm::Buffers<FT> srcBufs(mySrcs, &src_map_mirror_);
+  Comm::Buffers<FT> cpyBufs(
+      myCpys, &cpy_map_mirror_, unique_per_remote(myCpys, cpys_unique_));
+  Comm::Buffers<FT> srcBufs(
+      mySrcs, &src_map_mirror_, unique_per_remote(mySrcs, srcs_unique_));
   cpyBufs.pack(field);
   comm().exchange(cpyBufs, srcBufs);
   /* srcBufs now contains the remote copy values */

@@ -213,6 +213,38 @@ TEMPLATE_TEST_CASE("comm buffers: pack and unpack run where the field is "
   }
 }
 
+TEST_CASE("neighbors: only a repeat under one remote fails "
+          "elements_unique_per_remote",
+    "[comm]") {
+  CHECK(elements_unique_per_remote(Neighbors{}));
+  CHECK(elements_unique_per_remote(overlapping_remotes()));
+  CHECK_FALSE(
+      elements_unique_per_remote(Neighbors{{1, {0, 2}}, {3, {5, 1, 5}}}));
+}
+
+TEMPLATE_TEST_CASE("comm buffers: unpack stays on the host when a remote "
+                   "lists an element twice",
+    "[comm][sync]", DS_Types::DBLA_T, DS_Types::VEC3A_T) {
+  using Field = TestType;
+  Neighbors const repeated{{1, {0, 2, 2}}, {3, {1, 5}}};
+  auto const value = [](std::size_t i) { return 1.0 + i; };
+  Field field = filled<Field>(8, value);
+  Field const sent = filled<Field>(8, value);
+  Buffers<Field> bufs{repeated, nullptr, elements_unique_per_remote(repeated)};
+
+  (void)Ume::device_write(field); // the device side is the newest
+  bufs.pack(field);
+  bufs.unpack(field, Op::SUM);
+  if (!Field::impl_dualview_is_single_device)
+    CHECK(field.need_sync_device());
+
+  auto const h = Ume::host_read(field);
+  auto const s = Ume::host_read(sent);
+  CHECK(h(2) == s(2) + s(2) + s(2));
+  CHECK(h(0) == s(0) + s(0));
+  CHECK(h(3) == s(3));
+}
+
 TEST_CASE("comm buffers: a cached device map is uploaded once and follows "
           "invalidate",
     "[comm][sync]") {

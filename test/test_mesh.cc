@@ -925,8 +925,8 @@ TEST_CASE("mesh: write and read round trip", "[mesh][io]") {
    That used to be asserted inside every OVERWRITE unpack, with a std::set
    built on every call in every build; Mesh::read checks it once instead, and
    fails the stream on a mesh that breaks it.  A source can have a copy on
-   several remotes, so mySrcs may name an entity twice, and has to be let
-   through. */
+   several remotes, or several on one, so mySrcs may name an entity twice,
+   and has to be let through. */
 TEST_CASE("mesh: read refuses a copy listed twice", "[mesh][io][comm]") {
   using Ume::SOA_Idx::Entity;
   using Change = void (*)(Entity &);
@@ -942,6 +942,12 @@ TEST_CASE("mesh: read refuses a copy listed twice", "[mesh][io][comm]") {
           [](Entity &e) {
             e.mySrcs.push_back(
                 {e.mySrcs.front().pe + 1, {e.mySrcs.front().elements.front()}});
+          },
+          false},
+      {"a source twice under one remote",
+          [](Entity &e) {
+            e.mySrcs.front().elements.push_back(
+                e.mySrcs.front().elements.front());
           },
           false},
       {"a copy under two remotes",
