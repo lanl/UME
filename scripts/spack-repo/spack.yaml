@@ -1,0 +1,18 @@
+# A sample Spack environment holding UME's external dependencies.
+# README.md in this directory says how to use it; the table in the top-level
+# README.md says what each package is for.
+spack:
+  specs:
+  - 'cmake@3.20:'
+  - 'kokkos@4.6: +openmp +serial cxxstd=20'
+  - openmpi
+  - 'catch2@3:'
+  - metis
+  - mt-kahypar
+  - doxygen
+  - graphviz
+  view: true
+  concretizer:
+    unify: true
+  repos:
+    ume: spack_repo/ume

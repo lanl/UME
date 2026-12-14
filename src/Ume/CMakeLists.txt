@@ -3,20 +3,33 @@
 #############################################################################
 # The basic Ume library
 #############################################################################
+# Comm_Loopback runs each rank of a decomposition on its own thread.
+find_package(Threads REQUIRED)
+
 #set(CMAKE_CXX_CLANG_TIDY
 #  clang-tidy;
 #  -header-filter=.;
 #  -checks=-*,bugprone-*;)
 
 set(UME_INCLUDE_FILES
+  Brick_Mesh.hh
   Comm_Buffers.hh
+  Comm_Loopback.hh
   Comm_MPI.hh
   Comm_Neighbors.hh
   Comm_Transport.hh
+  CSR.hh
   DS_Types.hh
   Datastore.hh
   Entity_Field.hh
+  Global_Ids.hh
   Mesh_Base.hh
+  Decompose.hh
+  Partition.hh
+  Partition_Graph.hh
+  Partition_Metrics.hh
+  Partition_Reorder.hh
+  random.hh
   RaggedRight.hh
   SOA_Entity.hh
   SOA_Idx_Corners.hh
@@ -32,6 +45,8 @@ set(UME_INCLUDE_FILES
   atomic_add.hh
   face_area.hh
   gradient.hh
+  mesh_audit.hh
+  partition_check.hh
   renumbering.hh
   soa_idx_helpers.hh
   utils.hh
@@ -43,11 +58,25 @@ set(UME_INCLUDE_FILES
 
 add_library(Ume
   ${UME_INCLUDE_FILES}
+  Brick_Mesh.cc
   Comm_Buffers.cc
+  Comm_Loopback.cc
   Comm_MPI.cc
   Comm_Neighbors.cc
   Comm_Transport.cc
   Datastore.cc
+  Decompose.cc
+  Global_Ids.cc
+  # Private to the library, so not in UME_INCLUDE_FILES: not installed.
+  Partition_Impl.hh
+  Partition.cc
+  Partition_BFS.cc
+  Partition_Geometric.cc
+  Partition_Graph.cc
+  Partition_KaHyPar.cc
+  Partition_METIS.cc
+  Partition_Metrics.cc
+  Partition_Reorder.cc
   SOA_Entity.cc
   SOA_Idx_Corners.cc
   SOA_Idx_Edges.cc
@@ -59,13 +88,19 @@ add_library(Ume
   SOA_Idx_Iotas.cc
   face_area.cc
   gradient.cc
+  mesh_audit.cc
+  partition_check.cc
   renumbering.cc
   utils.cc
   process_mgmt.cc
   )
 
 # Note: UME_SERIAL is defined in the top-level CMakeLists.txt, so that every
-# target in the project sees the same execution-space typedefs.
+# target in the project sees the same execution-space typedefs.  A project
+# that links an installed Ume has to see them too.
+if (UME_SERIAL)
+  target_compile_definitions(Ume INTERFACE $<INSTALL_INTERFACE:UME_SERIAL>)
+endif()
 
 # Build option to compile and link with LLVM ASAN/UBSAN for
 # developement/debugging purposes only.
@@ -99,8 +134,9 @@ set_target_properties(Ume PROPERTIES
 target_include_directories(Ume
   PUBLIC
   $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src>
-  $<INSTALL_INTERFACE:include/Ume>
   ${LIBUNWIND_INCLUDE_DIRS}
+  ${METIS_INCLUDE_DIRS}
+  ${KAHYPAR_INCLUDE_DIRS}
   )
 
 target_link_libraries(Ume
@@ -108,6 +144,7 @@ target_link_libraries(Ume
   ${COMMON_LINK_LIBRARIES}
   PUBLIC
     Kokkos::kokkos
+    Threads::Threads
     )
 
 option(UME_HUGEPAGES "Link with the Huge pages library")
@@ -148,7 +185,7 @@ install(TARGETS Ume
   )
 
 install(FILES ${UME_INCLUDE_FILES}
-  DESTINATION include
+  DESTINATION include/Ume
   )
 
 install(EXPORT UmeTargets
@@ -164,12 +201,6 @@ write_basic_package_version_file(
     VERSION ${PACKAGE_VERSION}
     COMPATIBILITY AnyNewerVersion
     )
-
-
-configure_package_config_file(${CMAKE_CURRENT_SOURCE_DIR}/Config.cmake.in
-  "${CMAKE_CURRENT_BINARY_DIR}/UmeConfig.cmake"
-  INSTALL_DESTINATION ${ConfigPackageLocation}
-)
 
 configure_file(UmeConfig.cmake.in UmeConfig.cmake @ONLY)
 

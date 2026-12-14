@@ -29,6 +29,11 @@ struct Mesh_Base {
   Ume::Comm::Transport *comm = nullptr;
 };
 
+//! Attach a process-local (no-op) Transport to `mesh`
+/*! Every mesh attached this way shares one stateless
+    `Comm::Dummy_Transport`. */
+void attach_serial_transport(Mesh_Base &mesh);
+
 } // namespace Ume
 
 #endif

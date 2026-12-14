@@ -17,8 +17,12 @@
 */
 
 #include "Ume/SOA_Idx_Mesh.hh"
+#include "Ume/mesh_audit.hh"
+#include "Ume/partition_check.hh"
 #include "Ume/process_mgmt.hh"
 #include <algorithm>
+#include <cstring>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -31,31 +35,100 @@ using Mesh_Ptr = std::unique_ptr<Mesh>;
 std::vector<Mesh_Ptr> read_meshes(int argc, char *argv[]);
 
 int main(int argc, char *argv[]) {
+  /* The derived mesh variables are computed with Kokkos kernels, so Kokkos has
+     to be up before anything touches the Datastore.  This also strips the
+     --kokkos-* arguments, so it must come before the command line is read. */
+  Ume::initialize(argc, argv);
+
+  /* --audit may sit anywhere among the file names. */
+  bool audit_only{false};
+  {
+    int kept = 1;
+    for (int i = 1; i < argc; ++i) {
+      if (std::strcmp(argv[i], "--audit") == 0)
+        audit_only = true;
+      else
+        argv[kept++] = argv[i];
+    }
+    argc = kept;
+  }
   if (argc == 1) {
-    std::cerr << "Usage: ume_serial <ume file>+" << std::endl;
+    std::cerr << "Usage: ume_serial [--audit] <ume file>+" << std::endl;
+    Ume::finalize();
     return 1;
   }
 
-  /* The derived mesh variables are computed with Kokkos kernels, so Kokkos has
-     to be up before anything touches the Datastore.  This also strips the
-     --kokkos-* arguments before the file names are read. */
-  Ume::initialize(argc, argv);
   int status = 0;
-  {
+  /* Caught so that Ume::finalize() is still reached. */
+  try {
     std::vector<Mesh_Ptr> ranks{read_meshes(argc, argv)};
     if (ranks.empty()) {
       status = 1;
     } else {
-      Ume::Comm::Dummy_Transport comm;
-      ranks[0]->comm = &comm;
+      for (Mesh_Ptr const &m : ranks)
+        Ume::attach_serial_transport(*m);
 
-      [[maybe_unused]] auto const &test =
-          ranks[0]->ds->caccess_vec3v("corner_csurf");
-      [[maybe_unused]] auto const &test2 =
-          ranks[0]->ds->caccess_vec3v("side_surz");
-      [[maybe_unused]] auto const &test3 =
-          ranks[0]->ds->caccess_vec3v("point_norm");
+      if (audit_only) {
+        Audit_Options opts;
+        opts.census = true;
+        for (Mesh_Ptr const &m : ranks) {
+          std::cout << "\nAudit of rank " << m->mype << '\n';
+          Audit_Result const res = audit(*m, std::cout, opts);
+          std::cout << "  " << res.checks - res.failed_checks << '/'
+                    << res.checks << " checks passed";
+          if (!res)
+            std::cout << ", " << res.problems << " problems";
+          std::cout << std::endl;
+          if (!res)
+            status = 1;
+        }
+
+        /* The cross-rank check needs the whole set of ranks; a partial set is
+           skipped rather than reported as a disagreement.  So is a set with a
+           rank whose arrays are the wrong length: the audit above has said
+           which, and the check would only say it again. */
+        int const numpe = ranks[0]->numpe;
+        bool const complete =
+            numpe > 1 && static_cast<int>(ranks.size()) == numpe;
+        auto const malformed =
+            std::ranges::find_if(ranks, [](Mesh_Ptr const &m) {
+              return !array_length_problems(*m).empty();
+            });
+        if (complete && malformed != ranks.end()) {
+          std::cout << "\nCross-rank check skipped: rank " << (*malformed)->mype
+                    << " has arrays of the wrong length" << std::endl;
+        } else if (complete) {
+          std::vector<Mesh const *> all;
+          all.reserve(ranks.size());
+          for (Mesh_Ptr const &m : ranks)
+            all.push_back(m.get());
+
+          std::cout << "\nCross-rank check\n";
+          Ume::Part::Check_Result const res =
+              Ume::Part::check_partitions(all, std::cout);
+          std::cout << "  " << res.checks - res.failed_checks << '/'
+                    << res.checks << " checks passed";
+          if (!res)
+            std::cout << ", " << res.problems << " problems";
+          std::cout << std::endl;
+          if (!res)
+            status = 1;
+        } else if (numpe > 1) {
+          std::cout << "\nCross-rank check skipped: " << ranks.size() << " of "
+                    << numpe << " ranks were given" << std::endl;
+        }
+      } else {
+        [[maybe_unused]] auto const &test =
+            ranks[0]->ds->caccess_vec3v("corner_csurf");
+        [[maybe_unused]] auto const &test2 =
+            ranks[0]->ds->caccess_vec3v("side_surz");
+        [[maybe_unused]] auto const &test3 =
+            ranks[0]->ds->caccess_vec3v("point_norm");
+      }
     }
+  } catch (std::exception const &e) {
+    std::cerr << "ume_serial: " << e.what() << '\n';
+    status = 1;
   }
   Ume::finalize();
   return status;
@@ -67,15 +140,6 @@ int main(int argc, char *argv[]) {
 std::vector<Mesh_Ptr> read_meshes(int const argc, char *argv[]) {
   std::vector<Mesh_Ptr> ranks;
   bool need_sort{false};
-  /* Reachable even though main() checks argc too: Ume::initialize() takes argc
-     by reference and strips the --kokkos-* arguments, so `ume_serial
-     --kokkos-num-threads=4` arrives here with nothing left.  Return rather than
-     std::exit, which would skip the Ume::finalize() main() is structured to
-     reach; an empty result is already how main() reports failure. */
-  if (argc == 1) {
-    std::cerr << "Usage: ume_serial <ume file>+" << std::endl;
-    return ranks;
-  }
   for (int i = 1; i < argc; ++i) {
     std::cout << "Reading: " << argv[i] << '\n';
     std::ifstream is(argv[i]);
