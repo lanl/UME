@@ -898,7 +898,9 @@ bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
 
   /* Each zone is a whole cell (8 corners) or one of six Kuhn tetrahedra (4
      corners), whatever its faces were split into. */
-  double total_vol{0.0};
+  /* Neumaier's compensated sum: a plain running sum of 256^3 equal volumes
+     is already off by more than the whole-mesh tolerance below. */
+  double total_vol{0.0}, total_vol_lost{0.0};
   bool named_a_zone{false};
   for (int z = 0; z < zll; ++z) {
     if (zmask[z] < 1)
@@ -909,7 +911,11 @@ bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
       vol += corner_vol[c];
       ncorners += 1;
     }
-    total_vol += vol;
+    double const sum = total_vol + vol;
+    total_vol_lost += (std::abs(total_vol) >= std::abs(vol))
+        ? (total_vol - sum) + vol
+        : (vol - sum) + total_vol;
+    total_vol = sum;
     double const want = (ncorners == 4) ? cell_vol / 6.0 : cell_vol;
     if ((ncorners != 4 && ncorners != 8) || !(std::abs(vol - want) <= eps)) {
       /* Only the first bad zone is named, but the sum must run to the end
@@ -922,6 +928,7 @@ bool validate(Mesh &mesh, Spec const &spec, std::ostream &os) {
       }
     }
   }
+  total_vol += total_vol_lost;
   double const want_vol = static_cast<double>(spec.num_cells()) * cell_vol;
   if (!(std::abs(total_vol - want_vol) <= 1e-10 * want_vol))
     fail("mesh volume") << total_vol << ", expected " << want_vol << '\n';
