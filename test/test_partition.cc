@@ -467,7 +467,7 @@ TEST_CASE("partition: an inertial cut follows a mesh the axes do not",
   constexpr int NPARTS = 2;
   Brick::Spec spec;
   spec.nx = 12;
-  spec.ny = 2;
+  spec.ny = 4;
   spec.nz = 2;
   Mesh mesh;
   brick(spec, mesh);
