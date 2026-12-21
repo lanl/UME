@@ -18,6 +18,7 @@ class MtKahypar(CMakePackage):
     license("MIT")
 
     # Pinned by commit, not tarball: upstream's CMake expects a git checkout.
+    version("1.7.1", tag="v1.7.1", commit="deabba801373d848fd09696ca1d8038a95c73d23")
     version("1.6.2", tag="v1.6.2", commit="5495f2a4768ef070f2cac1fea298be53a8de85d6")
 
     depends_on("c", type="build")

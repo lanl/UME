@@ -38,7 +38,7 @@ some example driver executables.
 | MPI | | no | `USE_MPI=YES` | `ume_mpi` is not built |
 | [Catch2](https://github.com/catchorg/Catch2) | 3 or later | unless switched off | `USE_CATCH2=NO` | no tests |
 | [METIS](https://github.com/KarypisLab/METIS) | tested with 5.1.0 | no | none: used if found | no `metis-*` partitioning methods |
-| [Mt-KaHyPar](https://github.com/kahypar/mt-kahypar) | tested with 1.6.2 | no | none: used if found | no `kahypar*` partitioning methods |
+| [Mt-KaHyPar](https://github.com/kahypar/mt-kahypar) | tested with 1.7.1 | no | none: used if found | no `kahypar*` partitioning methods |
 | [libunwind](https://www.nongnu.org/libunwind/) | | no | none: used if found | no stack trace in an error report |
 | [Doxygen](https://www.doxygen.nl) | | no | none: used if found | no `doxygen` target |
 | [libhugetlbfs](https://github.com/libhugetlbfs/libhugetlbfs) | | no | `UME_HUGEPAGES=YES` | |
