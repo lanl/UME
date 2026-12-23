@@ -30,23 +30,37 @@ some example driver executables.
 
 ### External Packages
 
-UME relies on several external packages. These can be installed easily
-using the [spack](https://github.com/spack/spack) package
-manager. The spack specs for all packages are:
-```yaml
-spack:
-  specs:
-    - catch2
-    - cmake
-    - doxygen
-    - git
-    - graphviz
-    - kokkos+openmp std=20
-    - openmpi
-  packages:
-    catch2:
-      require: '@3:'
-```
+| Package | Version | Needed | CMake option | Without it |
+|---|---|---|---|---|
+| [CMake](https://cmake.org) | 3.20 or later | always | | |
+| [Kokkos](https://kokkos.org) | 4.6 or later | always | | |
+| A threads library | | always | | |
+| MPI | | no | `USE_MPI=YES` | `ume_mpi` is not built |
+| [Catch2](https://github.com/catchorg/Catch2) | 3 or later | unless switched off | `USE_CATCH2=NO` | no tests |
+| [METIS](https://github.com/KarypisLab/METIS) | tested with 5.1.0 | no | none: used if found | no `metis-*` partitioning methods |
+| [Mt-KaHyPar](https://github.com/kahypar/mt-kahypar) | tested with 1.7.1 | no | none: used if found | no `kahypar*` partitioning methods |
+| [libunwind](https://www.nongnu.org/libunwind/) | | no | none: used if found | no stack trace in an error report |
+| [Doxygen](https://www.doxygen.nl) | | no | none: used if found | no `doxygen` target |
+| [libhugetlbfs](https://github.com/libhugetlbfs/libhugetlbfs) | | no | `UME_HUGEPAGES=YES` | |
+
+A Kokkos built with its CUDA backend needs the CUDA toolkit as well, and
+Doxygen draws its diagrams with `dot` from
+[Graphviz](https://graphviz.org) if that is installed.
+
+The files in `cmake/pkgs/` are what find these packages, and are the
+authority on this table. Four of the packages have no option: a build
+uses each one that CMake can find, and the output of the configuration
+step says which those were.
+
+[`scripts/spack-repo/spack.yaml`](scripts/spack-repo/spack.yaml) is a
+sample [spack](https://github.com/spack/spack) environment that
+installs all of these but libunwind and libhugetlbfs, and
+[`scripts/spack-repo/README.md`](scripts/spack-repo/README.md) says how
+to use it.
+
+A project that uses an installed UME through `find_package(Ume)` has to
+be able to find the same Kokkos, and MPI and Mt-KaHyPar if UME was built
+with them.
 
 ### CMake Configuration Options
 
@@ -65,7 +79,14 @@ flag. Package-specific CMake options for UME include:
 
 CMake options that are not package-specific include:
 * `UME_SERIAL=YES` will forcefully enable the use of the
-  `Kokkos::Serial` execution space.
+  `Kokkos::Serial` execution space. This is orthogonal to `USE_MPI`: it
+  chooses the execution space *within* a rank, not how ranks communicate,
+  so `UME_SERIAL=YES USE_MPI=YES` — one rank per core with no threading
+  underneath — is a supported and tested combination. The two
+  configurations give the same answers to within roundoff; they are not
+  bit-identical, because `gradzatz` accumulates its point sums with
+  `Kokkos::atomic_add` outside the `Kokkos::Serial` space and the order is
+  then not fixed.
 * `UME_HUGEPAGES=YES` will link with the [HugeTLB
   Pages](https://www.kernel.org/doc/html/latest/admin-guide/mm/hugetlbpage.html)
   library. If properly configured, this can dramatically speed up the
@@ -117,6 +138,14 @@ file (distributed separately). Or
 Where there is expected to be a set of files named as if generated
 with `sprintf(filename, '%s.%05d.ume', prefix, rank)` for 0 <= rank <
 n. 
+
+`ume_mpi --field spike|quadratic` chooses the zone field the gradients
+are taken of. The default, `spike`, is zero but in one zone of each
+rank; `quadratic`, a second-degree polynomial of the zone's center, is
+nonzero everywhere, so that a comparison against a serial run checks
+every zone and every exchange between ranks. `--dump-grad`,
+`--compare` and `--tol` write and check such a serial reference; see
+`ume_mpi --help` and `doc/partitioning.md`.
 
 There will also be two utility executables: `txt2bin` and `scale_mesh`.
 The `txt2bin` utility takes in an `.umetxt` file and converts it to

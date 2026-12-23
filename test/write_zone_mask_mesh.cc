@@ -17,7 +17,8 @@
   entities:
 
       write_zone_mask_mesh [--interior-points=<count>] [--drop-last=<bytes>]
-          [--mype=<rank>] [--numpe=<count>] <output.ume> [<zone mask>...]
+          [--mype=<rank>] [--numpe=<count>] [--pcoord-length=<count>]
+          <output.ume> [<zone mask>...]
 
   With no masks the mesh is empty, as a rank of an over-decomposed mesh is.
   The ume_mpi tests use these to place the interior zones (mask >= 1) where the
@@ -34,6 +35,9 @@
   --mype and --numpe set the rank the mesh says it is and the number of ranks
   it says there are, 0 and 1 unless given.  The mesh has no neighbors either
   way.
+
+  --pcoord-length writes that many point coordinates whatever the number of
+  points, for the tests of a mesh whose arrays are not its entities' size.
 */
 
 #include "Ume/SOA_Idx_Mesh.hh"
@@ -85,6 +89,8 @@ int main(int argc, char *argv[]) {
   constexpr std::string_view interior_points_flag{"--interior-points="};
   constexpr std::string_view mype_flag{"--mype="};
   constexpr std::string_view numpe_flag{"--numpe="};
+  std::optional<int> pcoord_length;
+  constexpr std::string_view pcoord_length_flag{"--pcoord-length="};
   while (args.size() >= 2 && std::string_view{args[1]}.starts_with("--")) {
     std::string_view const arg{args[1]};
     if (arg.starts_with(drop_last_flag)) {
@@ -122,6 +128,15 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
       }
       numpe = *count;
+    } else if (arg.starts_with(pcoord_length_flag)) {
+      std::string_view const text = arg.substr(pcoord_length_flag.size());
+      auto const count = parse_count<int>(text);
+      if (!count || *count < 0) {
+        std::cerr << "write_zone_mask_mesh: \"" << text
+                  << "\" is not a coordinate count\n";
+        return EXIT_FAILURE;
+      }
+      pcoord_length = *count;
     } else {
       std::cerr << "write_zone_mask_mesh: unknown option \"" << arg << "\"\n";
       return EXIT_FAILURE;
@@ -131,7 +146,7 @@ int main(int argc, char *argv[]) {
   if (args.size() < 2) {
     std::cerr << "Usage: write_zone_mask_mesh [--interior-points=<count>] "
                  "[--drop-last=<bytes>] [--mype=<rank>] [--numpe=<count>] "
-                 "<output.ume> [<zone mask>...]\n";
+                 "[--pcoord-length=<count>] <output.ume> [<zone mask>...]\n";
     return EXIT_FAILURE;
   }
   if (mype >= numpe) {
@@ -163,6 +178,9 @@ int main(int argc, char *argv[]) {
     e->resize(0, 0, 0);
   mesh.points.resize(interior_points, interior_points, 0);
   mesh.points.mask.assign(static_cast<std::size_t>(interior_points), 1);
+  if (pcoord_length)
+    mesh.ds->access_vec3v("pcoord").resize(
+        static_cast<std::size_t>(*pcoord_length));
   int const nzones = static_cast<int>(masks.size());
   mesh.zones.resize(nzones, nzones, 0);
   mesh.zones.mask = masks;

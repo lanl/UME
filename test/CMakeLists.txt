@@ -8,6 +8,17 @@ if(NOT TARGET Ume)
     "test/ must be added after src/, from the top-level CMakeLists.txt")
 endif()
 
+#############################################################################
+# What this suite covers on this machine
+#############################################################################
+# A test that cannot run on this machine is not registered -- an unguarded
+# add_test does not skip, it fails with `Unable to find executable` -- and
+# every optional-feature guard reports which way it went with a
+# message(STATUS), so each configuration says what it covered.
+#
+# The guards can test src/ targets and pkgs/ variables on a fresh configure
+# because this directory is added after add_subdirectory(src).
+
 # UME standard tests
 
 add_executable(ume_tests
@@ -31,7 +42,11 @@ target_compile_definitions(ume_tests PRIVATE ${COMMON_COMPILE_DEFINITIONS})
 # include(CTest) in cmake/pkgs/Catch2Support.cmake sets): a case that hangs, or
 # that allocates without bound on a corrupt length, would hold the run for 25
 # minutes before it failed.
-catch_discover_tests(ume_tests PROPERTIES TIMEOUT 120)
+# SKIP_RETURN_CODE: a Catch2 run whose every case called SKIP() exits 4, and
+# ctest reads that as a failure unless told otherwise.  Catch2 3.5 and later
+# set the property from catch_discover_tests themselves; 3.4, which
+# ubuntu-24.04 packages and CI builds against, does not.
+catch_discover_tests(ume_tests PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 4)
 
 # UME GPU-enabled tests
 
@@ -39,7 +54,10 @@ catch_discover_tests(ume_tests PROPERTIES TIMEOUT 120)
 
 add_executable(ume_gpu_tests
   test_atomic_add.cc
+  test_brick.cc
+  test_loopback.cc
   test_mesh.cc
+  test_partition.cc
   test_scratch_arrays.cc
   custom_main.cc
 )
@@ -48,7 +66,7 @@ target_link_libraries(ume_gpu_tests PRIVATE
   Ume Catch2::Catch2)
 
 # The same bound as ume_tests'.
-catch_discover_tests(ume_gpu_tests PROPERTIES TIMEOUT 120)
+catch_discover_tests(ume_gpu_tests PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 4)
 
 # UME build-configuration tests
 
@@ -627,6 +645,42 @@ set_tests_properties(ume_serial_truncated_mesh ume_serial_intact_mesh
   PROPERTIES
   FIXTURES_REQUIRED ume_serial_meshes
   TIMEOUT 90)
+# A complete set whose rank 1 has one point coordinate for two points.  The
+# audit of rank 1 says so, and the cross-rank check, which would only say it
+# again, is skipped rather than run on it.
+add_test(NAME ume_serial_write_malformed_rank_0
+  COMMAND write_zone_mask_mesh --interior-points=2 --mype=0 --numpe=2
+    ${_ume_serial_dir}/malformed.00000.ume 1)
+add_test(NAME ume_serial_write_malformed_rank_1
+  COMMAND write_zone_mask_mesh --interior-points=2 --mype=1 --numpe=2
+    --pcoord-length=1 ${_ume_serial_dir}/malformed.00001.ume 1)
+set_tests_properties(
+  ume_serial_write_malformed_rank_0 ume_serial_write_malformed_rank_1
+  PROPERTIES FIXTURES_SETUP ume_serial_malformed_set)
+add_test(NAME ume_serial_malformed_rank
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_serial>
+    "-DARGS=--audit$<SEMICOLON>${_ume_serial_dir}/malformed.00000.ume$<SEMICOLON>${_ume_serial_dir}/malformed.00001.ume"
+    -DSTATUS=1
+    "-DEXPECT=Audit of rank 1\n  \\[array lengths\\] pcoord has 1 entries for 2 points\n.*Cross-rank check skipped: rank 1 has arrays of the wrong length"
+    "-DREJECT=Cross-rank check\n"
+    ${_exit_status_check})
+set_tests_properties(ume_serial_malformed_rank PROPERTIES
+  FIXTURES_REQUIRED ume_serial_malformed_set TIMEOUT 90)
+# A file that is not a mesh at all: its text read as a length asks for more
+# memory than there is, and the exception has to end in a message and exit 1.
+# AddressSanitizer aborts on that allocation instead of throwing.
+set(_not_a_mesh ${CMAKE_CURRENT_SOURCE_DIR}/txt2bin_point_mesh.txt)
+if(NOT UME_SANITIZE)
+  add_test(NAME ume_serial_not_a_mesh
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_serial>
+      -DARGS=${_not_a_mesh}
+      -DSTATUS=1
+      "-DEXPECT=ume_serial: "
+      ${_exit_status_check})
+  set_tests_properties(ume_serial_not_a_mesh PROPERTIES TIMEOUT 90)
+endif()
 
 # txt2bin driver tests
 
@@ -703,23 +757,25 @@ endif()
 
 # UME driver startup tests
 
-# ume_mpi run as an MPI singleton: a missing basename, one that the
-# --kokkos-* argument stripping leaves missing, and a partition file that
-# cannot be read all have to end in Comm::MPI::abort.  One rank cannot show
-# the others being taken down rather than left in a gathscat; the abort
-# message is what tells abort() from a return out of main().
+# ume_mpi run as an MPI singleton.  A command-line error -- a missing
+# basename, or one that the --kokkos-* argument stripping leaves missing --
+# fails identically on every rank, so ume_mpi returns through its teardown,
+# and the usage synopsis is what the test looks for.  A partition file that
+# cannot be read is one rank's failure and has to end in Comm::MPI::abort:
+# one rank cannot show the others being taken down rather than left in a
+# gathscat, so the abort message is what tells abort() from a return.
 if(TARGET ume_mpi)
   set(_ume_mpi_check -DPROGRAM=$<TARGET_FILE:ume_mpi> ${_exit_status_check})
   add_test(NAME ume_mpi_no_basename
     COMMAND ${CMAKE_COMMAND}
-      -DSTATUS=failure
-      "-DEXPECT=Usage: ume_mpi <basename>.*Transport::abort: no mesh basename"
+      -DSTATUS=1
+      "-DEXPECT=no mesh basename was given.*Usage: ume_mpi \\[options\\] <basename>"
       ${_ume_mpi_check})
   add_test(NAME ume_mpi_only_kokkos_args
     COMMAND ${CMAKE_COMMAND}
       -DARGS=--kokkos-num-threads=1
-      -DSTATUS=failure
-      "-DEXPECT=Usage: ume_mpi <basename>.*Transport::abort: no mesh basename"
+      -DSTATUS=1
+      "-DEXPECT=no mesh basename was given.*Usage: ume_mpi \\[options\\] <basename>"
       ${_ume_mpi_check})
   add_test(NAME ume_mpi_unreadable_mesh
     COMMAND ${CMAKE_COMMAND}
@@ -731,10 +787,11 @@ if(TARGET ume_mpi)
     ume_mpi_no_basename ume_mpi_only_kokkos_args ume_mpi_unreadable_mesh
     PROPERTIES TIMEOUT 90)
 
-  # ume_mpi seeds its gradient in one interior zone (mask >= 1) of each rank.
-  # Searching upward from the middle of the zone range ran off the end when the
-  # upper half held none; a rank with no interior zone at all, which an
-  # over-decomposed mesh has, has to take the job down.
+  # Without --compare, ume_mpi seeds its gradient in one interior zone
+  # (mask >= 1) of each rank.  Searching upward from the middle of the zone
+  # range ran off the end when the upper half held none; a rank with no
+  # interior zone at all, which an over-decomposed mesh has, has to take the
+  # job down.
   set(_zone_mask_dir ${CMAKE_CURRENT_BINARY_DIR}/zone_mask_meshes)
   file(MAKE_DIRECTORY ${_zone_mask_dir})
   # ume_mpi_long_basename names its mesh by an absolute basename more than
@@ -773,7 +830,7 @@ if(TARGET ume_mpi)
     COMMAND ${CMAKE_COMMAND}
       -DARGS=no-zones
       -DSTATUS=failure
-      "-DEXPECT=Transport::abort: .*ume_mpi cannot run an over-decomposed mesh"
+      "-DEXPECT=Transport::abort: this rank holds no interior zones, and a spike run without --compare seeds one on every rank"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   # Also the control for ume_mpi_nan_gradient_reported below: its gradients
@@ -824,15 +881,15 @@ if(TARGET ume_mpi)
   add_test(NAME ume_mpi_negative_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i$<SEMICOLON>-1"
-      -DSTATUS=failure
-      "-DEXPECT=iteration count after -i .*got \"-1\".*Transport::abort: invalid iteration count"
+      -DSTATUS=1
+      "-DEXPECT=iteration count after -i .*got \"-1\".*Usage: ume_mpi \\[options\\] <basename>"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_trailing_garbage_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i$<SEMICOLON>2x"
-      -DSTATUS=failure
-      "-DEXPECT=iteration count after -i .*got \"2x\".*Transport::abort: invalid iteration count"
+      -DSTATUS=1
+      "-DEXPECT=iteration count after -i .*got \"2x\".*Usage: ume_mpi \\[options\\] <basename>"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_iteration_count
@@ -842,30 +899,109 @@ if(TARGET ume_mpi)
       "-DEXPECT=Checking gradient result.*Done\\."
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
-  # Everything after the basename has to be "-i <count>".  An -i with no count
-  # and an argument other than -i ran with one iteration, and anything after
-  # the count was ignored; all exited 0, and each has to take the job down with
-  # the usage line.
+  # An -i with no count, an option ume_mpi does not know, and a second
+  # positional argument each have to fail with the usage synopsis rather than
+  # run: the first two once ran with one iteration and the third was ignored,
+  # all exiting 0.
   # ume_mpi_iteration_count above is the control.
   add_test(NAME ume_mpi_missing_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i"
-      -DSTATUS=failure
-      "-DEXPECT=-i needs an iteration count.*Usage: ume_mpi <basename>.*Transport::abort: invalid arguments"
+      -DSTATUS=1
+      "-DEXPECT=-i needs an iteration count.*Usage: ume_mpi \\[options\\] <basename>"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   add_test(NAME ume_mpi_unknown_argument
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-n$<SEMICOLON>2"
-      -DSTATUS=failure
-      "-DEXPECT=unexpected argument \"-n\".*Usage: ume_mpi <basename>.*Transport::abort: invalid arguments"
+      -DSTATUS=1
+      "-DEXPECT=unknown option \"-n\".*Usage: ume_mpi \\[options\\] <basename>"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_unknown_field
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=lower-interior$<SEMICOLON>--field$<SEMICOLON>bogus"
+      -DSTATUS=1
+      "-DEXPECT=field after --field is spike or quadratic, got \"bogus\".*Usage: ume_mpi \\[options\\] <basename>"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_missing_field
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=lower-interior$<SEMICOLON>--field"
+      -DSTATUS=1
+      "-DEXPECT=--field needs spike or quadratic.*Usage: ume_mpi \\[options\\] <basename>"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  # The quadratic field seeds no zone, so a rank without an interior zone
+  # runs; ume_mpi_no_interior_zone, on the same mesh, is the control.
+  add_test(NAME ume_mpi_quadratic_no_interior_zone
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=no-zones$<SEMICOLON>--field$<SEMICOLON>quadratic"
+      -DSTATUS=0
+      "-DEXPECT=Checking gradient result.*Done\\."
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  # Under --compare only the rank holding the reference's zone seeds it, so
+  # a rank with no interior zone runs; a zone held by no rank fails the
+  # comparison, which would otherwise pass on no zones at all.  A spike
+  # reference from the lower-interior mesh, which holds the zone, is the
+  # control.  --dump-grad seeds on its one rank, and that rank needs an
+  # interior zone.  The side-cars say what the masks' meshes call their zones.
+  set(_empty_kinds "edge 0 0\nface 0 0\n")
+  set(_no_zone_kinds "corner 0 0\nside 0 0\niota 0 0\n")
+  file(WRITE ${_zone_mask_dir}/no-zones.00000.gid
+    "ume_gid 1\nmype 0\nnumpe 1\npoint 0 0\n${_empty_kinds}zone 0 0\n"
+    "${_no_zone_kinds}")
+  file(WRITE ${_zone_mask_dir}/lower-interior.00000.gid
+    "ume_gid 1\nmype 0\nnumpe 1\npoint 0 0\n${_empty_kinds}zone 4 0\n"
+    "0 1 2 3\n${_no_zone_kinds}")
+  add_test(NAME ume_mpi_spike_reference
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=lower-interior$<SEMICOLON>--dump-grad$<SEMICOLON>lower-interior.ref"
+      -DSTATUS=0
+      "-DEXPECT=Wrote the reference gradients to \"lower-interior\\.ref\""
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  set_tests_properties(ume_mpi_spike_reference PROPERTIES
+    FIXTURES_REQUIRED ume_mpi_zone_mask_meshes
+    FIXTURES_SETUP ume_mpi_spike_reference
+    TIMEOUT 90)
+  add_test(NAME ume_mpi_compare_spike_held
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=lower-interior$<SEMICOLON>--compare$<SEMICOLON>lower-interior.ref"
+      -DSTATUS=0
+      "-DEXPECT=PE0 holds the reference's zone 1 at index 1.*PE0: 2 zones compared"
+      "-DREJECT=no rank holds"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_compare_no_interior_zone
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=no-zones$<SEMICOLON>--compare$<SEMICOLON>lower-interior.ref"
+      -DSTATUS=1
+      "-DEXPECT=PE0: 0 zones compared.*Done\\..*ume_mpi: no rank holds the reference's zone 1 as an interior zone.*ume_mpi: a result check failed on at least one rank"
+      "-DREJECT=Transport::abort"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_dump_grad_no_interior_zone
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=no-zones$<SEMICOLON>--dump-grad$<SEMICOLON>no-zones.ref"
+      -DSTATUS=failure
+      "-DEXPECT=Transport::abort: this rank holds no interior zones, and a spike run without --compare seeds one on every rank"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  set_tests_properties(
+    ume_mpi_compare_spike_held ume_mpi_compare_no_interior_zone
+    PROPERTIES
+    FIXTURES_REQUIRED "ume_mpi_zone_mask_meshes;ume_mpi_spike_reference"
+    TIMEOUT 90)
+  set_tests_properties(ume_mpi_dump_grad_no_interior_zone PROPERTIES
+    FIXTURES_REQUIRED ume_mpi_zone_mask_meshes
+    TIMEOUT 90)
   add_test(NAME ume_mpi_argument_after_iteration_count
     COMMAND ${CMAKE_COMMAND}
       "-DARGS=lower-interior$<SEMICOLON>-i$<SEMICOLON>2$<SEMICOLON>extra"
-      -DSTATUS=failure
-      "-DEXPECT=unexpected argument \"extra\".*Usage: ume_mpi <basename>.*Transport::abort: invalid arguments"
+      -DSTATUS=1
+      "-DEXPECT=unexpected argument \"extra\" after the basename.*Usage: ume_mpi \\[options\\] <basename>"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
   set_tests_properties(
@@ -873,9 +1009,26 @@ if(TARGET ume_mpi)
     ume_mpi_nan_gradient_reported ume_mpi_long_basename ume_mpi_truncated_mesh
     ume_mpi_negative_iteration_count ume_mpi_trailing_garbage_iteration_count
     ume_mpi_iteration_count ume_mpi_missing_iteration_count
-    ume_mpi_unknown_argument ume_mpi_argument_after_iteration_count PROPERTIES
+    ume_mpi_unknown_argument ume_mpi_argument_after_iteration_count
+    ume_mpi_unknown_field ume_mpi_missing_field
+    ume_mpi_quadratic_no_interior_zone PROPERTIES
     FIXTURES_REQUIRED ume_mpi_zone_mask_meshes
     TIMEOUT 90)
+
+  # ume_serial_not_a_mesh's file, which has to take the job down through
+  # abort() as an unreadable partition does.
+  if(NOT UME_SANITIZE)
+    configure_file(
+      ${_not_a_mesh} ${_zone_mask_dir}/not-a-mesh.00000.ume COPYONLY)
+    add_test(NAME ume_mpi_not_a_mesh
+      COMMAND ${CMAKE_COMMAND}
+        -DARGS=not-a-mesh
+        -DSTATUS=failure
+        "-DEXPECT=Unable to read a mesh from file \"not-a-mesh\\.00000\\.ume\".*Transport::abort: this rank could not read its mesh file"
+        ${_ume_mpi_check}
+      WORKING_DIRECTORY ${_zone_mask_dir})
+    set_tests_properties(ume_mpi_not_a_mesh PROPERTIES TIMEOUT 90)
+  endif()
 endif()
 
 # Multi-rank tests
@@ -971,4 +1124,589 @@ elseif(UME_MULTIRANK_TESTS)
   message(FATAL_ERROR
     "UME_MULTIRANK_TESTS needs USE_MPI=ON and an MPI launcher; "
     "MPIEXEC_EXECUTABLE is \"${MPIEXEC_EXECUTABLE}\"")
+endif()
+
+#############################################################################
+# End-to-end driver tests
+#############################################################################
+# The Catch2 sweep covers the decomposition itself; what these add is the file
+# format seen from both ends, which no in-process test touches: gen_brick
+# writes a mesh, ume_partition splits it and reads its own output back, and
+# ume_serial audits the files as an unrelated program.
+
+set(PARTITION_WORKDIR ${CMAKE_CURRENT_BINARY_DIR}/partition_e2e)
+file(MAKE_DIRECTORY ${PARTITION_WORKDIR})
+
+add_test(NAME partition_list_methods
+  COMMAND ume_partition --list-methods)
+
+add_test(NAME partition_gen_brick
+  COMMAND gen_brick --tet-fraction 0.4 4 3 2 brick.ume
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_gen_brick PROPERTIES FIXTURES_SETUP brick)
+
+# The --kokkos-* options are Ume::initialize()'s, which runs after the
+# drivers read their own arguments.
+add_test(NAME partition_gen_brick_kokkos_args
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:gen_brick>
+    "-DARGS=--kokkos-num-threads=1$<SEMICOLON>--no-write$<SEMICOLON>2$<SEMICOLON>2$<SEMICOLON>2"
+    -DSTATUS=0
+    "-DEXPECT=^"
+    "-DREJECT=unknown option"
+    ${_exit_status_check})
+add_test(NAME partition_kokkos_args
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--kokkos-num-threads=1$<SEMICOLON>--ranks$<SEMICOLON>2$<SEMICOLON>--no-write$<SEMICOLON>brick.ume"
+    -DSTATUS=0
+    "-DEXPECT=^"
+    "-DREJECT=unknown option"
+    ${_exit_status_check}
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_kokkos_args PROPERTIES FIXTURES_REQUIRED brick)
+
+# A cell size that is no size is a command-line error, exit status 2.
+add_test(NAME partition_gen_brick_bad_spacing
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:gen_brick>
+    "-DARGS=--spacing$<SEMICOLON>1$<SEMICOLON>0$<SEMICOLON>1$<SEMICOLON>--no-write$<SEMICOLON>2$<SEMICOLON>2$<SEMICOLON>2"
+    -DSTATUS=2
+    "-DEXPECT=gen_brick: brick: the cell size must be positive and finite"
+    ${_exit_status_check})
+
+# A mesh file that ends early is exit status 3, as one that will not open is.
+add_test(NAME partition_truncated_mesh
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>2$<SEMICOLON>--no-write$<SEMICOLON>${_ume_serial_dir}/truncated-midway.00000.ume"
+    -DSTATUS=3
+    "-DEXPECT=ume_partition: cannot read a mesh from "
+    ${_exit_status_check})
+set_tests_properties(partition_truncated_mesh PROPERTIES
+  FIXTURES_REQUIRED ume_serial_meshes)
+
+# So is one with an array of the wrong length: two points with one coordinate.
+# It is refused on reading, naming the array, before the method indexes it.
+add_test(NAME partition_write_short_pcoord_mesh
+  COMMAND write_zone_mask_mesh --interior-points=2 --pcoord-length=1
+    ${_ume_serial_dir}/short-pcoord.00000.ume 1)
+set_tests_properties(partition_write_short_pcoord_mesh PROPERTIES
+  FIXTURES_SETUP partition_short_pcoord_mesh)
+add_test(NAME partition_short_pcoord_mesh
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>2$<SEMICOLON>--no-write$<SEMICOLON>${_ume_serial_dir}/short-pcoord.00000.ume"
+    -DSTATUS=3
+    "-DEXPECT=ume_partition: \"[^\"]*/short-pcoord\\.00000\\.ume\" is not a usable mesh:\n  pcoord has 1 entries for 2 points\n"
+    "-DREJECT=Method "
+    ${_exit_status_check})
+set_tests_properties(partition_short_pcoord_mesh PROPERTIES
+  FIXTURES_REQUIRED partition_short_pcoord_mesh)
+
+add_test(NAME partition_split
+  COMMAND ume_partition --ranks 3 --method slab-x --audit --global-ids
+          brick.ume part
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_split PROPERTIES
+  FIXTURES_REQUIRED brick FIXTURES_SETUP parts)
+
+foreach(rank 00000 00001 00002)
+  add_test(NAME partition_audit_${rank}
+    COMMAND ume_serial --audit part.${rank}.ume
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_audit_${rank} PROPERTIES
+    FIXTURES_REQUIRED parts)
+endforeach()
+
+# --check needs every rank at once.  `linear` cuts far more faces than
+# `slab-x`, so it exercises more cross-rank pairing.
+add_test(NAME partition_cross_rank_check
+  COMMAND ume_partition --ranks 4 --method linear --check --no-write brick.ume
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_cross_rank_check PROPERTIES
+  FIXTURES_REQUIRED brick)
+
+# Metrics need no partition mesh, so this is the sweep shape: --no-write, and
+# a CSV that a second run appends its row to under the one header.
+add_test(NAME partition_metrics_clean
+  COMMAND ${CMAKE_COMMAND} -E rm -f metrics.csv
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_metrics_clean PROPERTIES FIXTURES_SETUP fresh)
+
+add_test(NAME partition_metrics
+  COMMAND ume_partition --ranks 4 --method slab-y --metrics
+          --metrics-csv metrics.csv --comm-matrix comm.csv
+          --no-write brick.ume
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_metrics PROPERTIES
+  FIXTURES_REQUIRED "brick;fresh" FIXTURES_SETUP metrics)
+
+add_test(NAME partition_metrics_append
+  COMMAND ume_partition --ranks 2 --method linear
+          --metrics-csv metrics.csv --no-write brick.ume
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_metrics_append PROPERTIES
+  FIXTURES_REQUIRED "brick;metrics" FIXTURES_SETUP metrics_table)
+
+# The driver's own path to rank placement; `linear` numbers its parts by zone
+# index, so placement has the most to do.  --check confirms a renamed zone
+# map survives the cross-rank comparison.  Through check_exit_status.cmake: a
+# pass expression would pass a run that printed the placement and then failed
+# --check, and WILL_FAIL a bad topology that crashed rather than refused.
+add_test(NAME partition_topology
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>8$<SEMICOLON>--method$<SEMICOLON>linear$<SEMICOLON>--topology$<SEMICOLON>4x2$<SEMICOLON>--metrics$<SEMICOLON>--check$<SEMICOLON>--no-write$<SEMICOLON>brick.ume"
+    -DSTATUS=0
+    "-DEXPECT=Topology 4x2: [0-9]+ element-hops"
+    ${_exit_status_check}
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_topology PROPERTIES FIXTURES_REQUIRED brick)
+
+# A command-line error is ume_partition's exit status 2.
+add_test(NAME partition_topology_bad
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>8$<SEMICOLON>--topology$<SEMICOLON>4x0$<SEMICOLON>--no-write$<SEMICOLON>brick.ume"
+    -DSTATUS=2
+    "-DEXPECT=--topology: bad machine topology \"4x0\""
+    ${_exit_status_check}
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_topology_bad PROPERTIES FIXTURES_REQUIRED brick)
+
+# A rank written without ghosts has none to give it away, and decomposing it
+# again would treat its shared entities as interior.  Refused as bad input,
+# exit status 2.
+add_test(NAME partition_split_no_ghosts
+  COMMAND ume_partition --ghosts none --ranks 4 --method block brick.ume
+          no-ghosts
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_split_no_ghosts PROPERTIES
+  FIXTURES_REQUIRED brick FIXTURES_SETUP no_ghosts_parts)
+add_test(NAME partition_refuses_a_rank
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_partition>
+    "-DARGS=--ranks$<SEMICOLON>2$<SEMICOLON>--method$<SEMICOLON>block$<SEMICOLON>no-ghosts.00001.ume$<SEMICOLON>no-ghosts-again"
+    -DSTATUS=2
+    "-DEXPECT=ume_partition: build_decomposition: the input is not a serial mesh. it is rank 1 of 4\n"
+    "-DREJECT=  rank 0: "
+    ${_exit_status_check}
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_refuses_a_rank PROPERTIES
+  FIXTURES_REQUIRED no_ghosts_parts)
+
+# One header and two rows, which is what makes the file plottable.
+add_test(NAME partition_metrics_table
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=${CMAKE_COMMAND}
+    "-DARGS=-E$<SEMICOLON>cat$<SEMICOLON>metrics.csv"
+    -DSTATUS=0
+    "-DEXPECT=^method,[^\n]*\nslab-y,4,[^\n]*\nlinear,2,"
+    ${_exit_status_check}
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_metrics_table PROPERTIES
+  FIXTURES_REQUIRED metrics_table)
+
+#############################################################################
+# Optional partitioning libraries
+#############################################################################
+# The Catch2 sweep already runs the library methods; these add the driver's
+# path to them, which a missing link line could break.
+
+if(NOT METIS_NOT_FOUND)
+  message(STATUS "Tests: METIS is available, so the metis-* methods are tested")
+  add_test(NAME partition_metis
+    COMMAND ume_partition --ranks 4 --method metis-kway-cut --check --metrics
+            --no-write brick.ume
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_metis PROPERTIES FIXTURES_REQUIRED brick)
+else()
+  message(STATUS "Tests: no METIS, so the metis-* methods are not tested")
+endif()
+
+if(NOT KAHYPAR_NOT_FOUND)
+  message(STATUS
+    "Tests: Mt-KaHyPar is available, so the kahypar* methods are tested")
+  # `kahypar-det` rather than `kahypar`, so that a failure here reproduces.
+  add_test(NAME partition_kahypar
+    COMMAND ume_partition --ranks 4 --method kahypar-det --check --metrics
+            --no-write brick.ume
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_kahypar PROPERTIES FIXTURES_REQUIRED brick)
+else()
+  message(STATUS
+    "Tests: no Mt-KaHyPar, so the kahypar* methods are not tested")
+endif()
+
+# An unrelated program reads all three files back, audits each, and checks
+# them against each other.
+add_test(NAME partition_audit_all
+  COMMAND ume_serial --audit part.00000.ume part.00001.ume part.00002.ume
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_audit_all PROPERTIES FIXTURES_REQUIRED parts)
+
+# The flag is recognized wherever it sits among the file names.
+# Through check_exit_status.cmake, since a pass expression alone would accept
+# an audit that printed its cross-rank heading and then failed.
+add_test(NAME partition_audit_flag_last
+  COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:ume_serial>
+    "-DARGS=part.00000.ume$<SEMICOLON>part.00001.ume$<SEMICOLON>part.00002.ume$<SEMICOLON>--audit"
+    -DSTATUS=0
+    "-DEXPECT=Cross-rank check\n"
+    ${_exit_status_check}
+  WORKING_DIRECTORY ${PARTITION_WORKDIR})
+set_tests_properties(partition_audit_flag_last PROPERTIES
+  FIXTURES_REQUIRED parts)
+
+#############################################################################
+# Reference meshes
+#############################################################################
+# These files come from the reference application through txt2bin, not from
+# this project, so where they differ from Brick_Mesh and Decompose it is the
+# audit that is wrong.  Connectivity UME's operators never read, such as
+# `m:s>s5`, is read by the reference application's, so it is still part of
+# the format.
+#
+# They are not in this tree (pipe_3d alone is eight ranks of tens of millions
+# of sides).  Point UME_DATA_DIR at a checkout to register them:
+#
+#   cmake -DUME_DATA_DIR=/path/to/UME-data ...
+#
+# Each directory holding .ume files becomes one test given all of them, so a
+# multi-rank set also gets the cross-rank check.  The globs run at configure
+# time: a dataset added later needs a re-configure.
+
+set(UME_DATA_DIR "" CACHE PATH
+  "Directory of reference .ume datasets to audit; empty to skip them")
+
+if(UME_DATA_DIR)
+  if(NOT IS_DIRECTORY ${UME_DATA_DIR})
+    message(FATAL_ERROR
+      "UME_DATA_DIR=${UME_DATA_DIR} is not a directory.  Unset it to skip the "
+      "reference-mesh tests; a typo must not silently skip them instead.")
+  endif()
+
+  file(GLOB_RECURSE ume_data_files "${UME_DATA_DIR}/*.ume")
+  set(ume_data_dirs "")
+  foreach(f ${ume_data_files})
+    get_filename_component(d ${f} DIRECTORY)
+    list(APPEND ume_data_dirs ${d})
+  endforeach()
+  list(REMOVE_DUPLICATES ume_data_dirs)
+  list(SORT ume_data_dirs)
+
+  if(NOT ume_data_dirs)
+    message(FATAL_ERROR
+      "UME_DATA_DIR=${UME_DATA_DIR} holds no .ume files.  Unset it to skip "
+      "the reference-mesh tests.")
+  endif()
+
+  foreach(d ${ume_data_dirs})
+    # One dataset: every rank of it, in rank order, in one invocation.
+    file(GLOB ranks "${d}/*.ume")
+    list(SORT ranks)
+    list(LENGTH ranks nranks)
+
+    file(RELATIVE_PATH name ${UME_DATA_DIR} ${d})
+    string(REGEX REPLACE "[^A-Za-z0-9_]" "_" name "${name}")
+
+    add_test(NAME reference_audit_${name}
+      COMMAND ume_serial --audit ${ranks})
+    # These audits take minutes, which the default timeout does not fit.
+    set_tests_properties(reference_audit_${name} PROPERTIES TIMEOUT 1800)
+
+    message(STATUS
+      "Tests: reference dataset ${name} (${nranks} file(s)) is audited")
+  endforeach()
+else()
+  message(STATUS
+    "Tests: UME_DATA_DIR is unset, so the reference meshes are not audited")
+endif()
+
+#############################################################################
+# Multi-rank tests
+#############################################################################
+
+if(TARGET ume_mpi AND MPIEXEC_EXECUTABLE)
+  message(STATUS "Tests: MPI is available (${MPIEXEC_EXECUTABLE})")
+
+  # Open MPI gives a run one slot per core and refuses -n 3 on the two-core
+  # GitHub runners unless told to oversubscribe.  The flag is Open MPI's own,
+  # so it is passed only when the launcher is Open MPI; MPICH's hydra needs
+  # no telling.
+  execute_process(COMMAND ${MPIEXEC_EXECUTABLE} --version
+    OUTPUT_VARIABLE _mpiexec_version ERROR_VARIABLE _mpiexec_version)
+  if(_mpiexec_version MATCHES "Open MPI|OpenRTE")
+    set(_oversubscribe --oversubscribe)
+  else()
+    set(_oversubscribe)
+  endif()
+
+  # The partitions run under ume_mpi, over a Transport that really
+  # communicates.
+  add_test(NAME partition_mpi_run
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 3 ${_oversubscribe}
+            ${MPIEXEC_PREFLAGS} $<TARGET_FILE:ume_mpi> ${MPIEXEC_POSTFLAGS}
+            part
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_run PROPERTIES FIXTURES_REQUIRED parts)
+
+  #########################################################################
+  # Does a partitioned run still compute the same physics?
+  #########################################################################
+  # This runs the gradient on 3 ranks and compares it, zone for zone, with
+  # the same binary on one.  `test_loopback.cc` checks the same in every
+  # build; this adds a real MPI Transport, real per-rank files, and the .gid
+  # side-car that lines them up.
+  #
+  # A one-rank partition is bit-identical to its input, so it serves as the
+  # reference; it gets a --ranks 1 split of its own so that the reference and
+  # the run are two decompositions of one mesh.
+
+  add_test(NAME partition_split_reference
+    COMMAND ume_partition --ranks 1 --method linear --global-ids
+            brick.ume ref
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_split_reference PROPERTIES
+    FIXTURES_REQUIRED brick FIXTURES_SETUP refpart)
+
+  add_test(NAME partition_mpi_reference
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+            ${MPIEXEC_PREFLAGS} $<TARGET_FILE:ume_mpi> ${MPIEXEC_POSTFLAGS}
+            ref --dump-grad zgrad.ref
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_reference PROPERTIES
+    FIXTURES_REQUIRED refpart FIXTURES_SETUP zgradref)
+
+  # Relative and not zero: partitioning reorders the accumulation in gradzatz.
+  add_test(NAME partition_mpi_compare
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 3 ${_oversubscribe}
+            ${MPIEXEC_PREFLAGS} $<TARGET_FILE:ume_mpi> ${MPIEXEC_POSTFLAGS}
+            part --compare zgrad.ref --tol 1e-12
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_compare PROPERTIES
+    FIXTURES_REQUIRED "parts;zgradref")
+
+  # The same comparison on three ranks of which the last has no zones: a
+  # two-part zone map given to --ranks 3.  Only the rank that holds the
+  # reference's zone seeds it, so the empty rank runs, and compares nothing.
+  add_test(NAME partition_split_empty_rank_map
+    COMMAND ume_partition --ranks 2 --method slab-x
+            --dump-zone-map empty_rank.map --no-write brick.ume
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_split_empty_rank_map PROPERTIES
+    FIXTURES_REQUIRED brick FIXTURES_SETUP emptyrankmap)
+  add_test(NAME partition_split_empty_rank
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_partition>
+      "-DARGS=--ranks$<SEMICOLON>3$<SEMICOLON>--zone-map$<SEMICOLON>empty_rank.map$<SEMICOLON>--global-ids$<SEMICOLON>brick.ume$<SEMICOLON>emptyrank"
+      -DSTATUS=0
+      "-DEXPECT=rank 2: 0\\+0 zones.*warning: 1 of 3 parts have no zones"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_split_empty_rank PROPERTIES
+    FIXTURES_REQUIRED "brick;emptyrankmap" FIXTURES_SETUP emptyrankpart)
+  set(_three_rank_launcher ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 3
+    ${_oversubscribe} ${MPIEXEC_PREFLAGS})
+  list(JOIN _three_rank_launcher "$<SEMICOLON>" _three_rank_launcher)
+  add_test(NAME partition_mpi_compare_empty_rank
+    COMMAND ${CMAKE_COMMAND}
+      "-DLAUNCHER=${_three_rank_launcher}"
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
+      "-DARGS=emptyrank$<SEMICOLON>--compare$<SEMICOLON>zgrad.ref$<SEMICOLON>--tol$<SEMICOLON>1e-12"
+      -DSTATUS=0
+      "-DEXPECT=PE2: 0 zones compared"
+      "-DREJECT=Transport::abort|no rank holds|off by "
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_compare_empty_rank PROPERTIES
+    FIXTURES_REQUIRED "emptyrankpart;zgradref" TIMEOUT 90)
+
+  # The spike's gradients are zero outside its stencil, so the comparison
+  # above passes with the point gradients' exchange left out; the quadratic
+  # field's are nonzero along every rank boundary.  The field comes from the
+  # reference.
+  add_test(NAME partition_mpi_reference_quadratic
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+            ${MPIEXEC_PREFLAGS} $<TARGET_FILE:ume_mpi> ${MPIEXEC_POSTFLAGS}
+            ref --field quadratic --dump-grad zgrad_quadratic.ref
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_reference_quadratic PROPERTIES
+    FIXTURES_REQUIRED refpart FIXTURES_SETUP zgradrefquad)
+  add_test(NAME partition_mpi_compare_quadratic
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 3 ${_oversubscribe}
+            ${MPIEXEC_PREFLAGS} $<TARGET_FILE:ume_mpi> ${MPIEXEC_POSTFLAGS}
+            part --compare zgrad_quadratic.ref --tol 1e-12
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_compare_quadratic PROPERTIES
+    FIXTURES_REQUIRED "parts;zgradrefquad")
+
+  # The same references written and read by ume_mpi as a singleton, so that
+  # they need no launcher.  Under quadratic the two kernels have to agree, and
+  # a comparison with no --field has to take the field from the reference: a
+  # spike run would not match it.
+  set(_field_check -DPROGRAM=$<TARGET_FILE:ume_mpi> ${_exit_status_check})
+  add_test(NAME partition_field_reference_quadratic
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--field$<SEMICOLON>quadratic$<SEMICOLON>--dump-grad$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=Wrote the reference gradients to \"zgrad_quadratic_1\\.ref\""
+      "-DREJECT=[pz]grad != [pz]grad_invert"
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_field_reference_spike
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--dump-grad$<SEMICOLON>zgrad_spike_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=Wrote the reference gradients to \"zgrad_spike_1\\.ref\""
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_field_reference_quadratic
+    partition_field_reference_spike PROPERTIES
+    FIXTURES_REQUIRED refpart FIXTURES_SETUP fieldrefs)
+  # The default writes version 1, which a ume_mpi from before --field reads;
+  # the quadratic header is the control.
+  add_test(NAME partition_field_spike_writes_version_1
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=${CMAKE_COMMAND}
+      "-DARGS=-E$<SEMICOLON>cat$<SEMICOLON>zgrad_spike_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=^ume_grad 1[\r\n]+spike [0-9]+[\r\n]+zones [0-9]+[\r\n]"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_field_quadratic_writes_version_2
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=${CMAKE_COMMAND}
+      "-DARGS=-E$<SEMICOLON>cat$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=^ume_grad 2[\r\n]+field quadratic[\r\n]+spike -1[\r\n]+zones [0-9]+[\r\n]"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_field_spike_writes_version_1
+    partition_field_quadratic_writes_version_2 PROPERTIES
+    FIXTURES_REQUIRED fieldrefs)
+  add_test(NAME partition_field_compare_quadratic
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=zones compared, worst error [^\r\n]* of "
+      "-DREJECT=off by |holds the reference's zone"
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  # A version 1 reference, which names no field, means spike.
+  add_test(NAME partition_field_compare_spike
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>zgrad_spike_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=holds the reference's zone .*zones compared, worst error [^\r\n]* of "
+      "-DREJECT=off by "
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  # A --field that agrees with the reference is the control for the two
+  # contradictions.
+  add_test(NAME partition_field_agrees
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--field$<SEMICOLON>quadratic$<SEMICOLON>--compare$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=0
+      "-DEXPECT=zones compared, worst error [^\r\n]* of "
+      "-DREJECT=off by "
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_field_contradicts_quadratic
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--field$<SEMICOLON>spike$<SEMICOLON>--compare$<SEMICOLON>zgrad_quadratic_1.ref"
+      -DSTATUS=1
+      "-DEXPECT=--field spike contradicts \"zgrad_quadratic_1\\.ref\", which is a quadratic reference.*Usage: ume_mpi"
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_field_contradicts_spike
+    COMMAND ${CMAKE_COMMAND}
+      "-DARGS=ref$<SEMICOLON>--field$<SEMICOLON>quadratic$<SEMICOLON>--compare$<SEMICOLON>zgrad_spike_1.ref"
+      -DSTATUS=1
+      "-DEXPECT=--field quadratic contradicts \"zgrad_spike_1\\.ref\", which is a spike reference.*Usage: ume_mpi"
+      ${_field_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_field_compare_quadratic
+    partition_field_compare_spike partition_field_agrees
+    partition_field_contradicts_quadratic partition_field_contradicts_spike
+    PROPERTIES FIXTURES_REQUIRED "refpart;fieldrefs")
+
+  # Malformed version 2 headers.  Every rank reads the reference, so one that
+  # cannot takes the job down.
+  set(_bad_ref_dir ${CMAKE_CURRENT_BINARY_DIR}/bad_references)
+  file(MAKE_DIRECTORY ${_bad_ref_dir})
+  file(WRITE ${_bad_ref_dir}/version3.ref "ume_grad 3\n")
+  file(WRITE ${_bad_ref_dir}/no-field.ref "ume_grad 2\nspike -1\nzones 0\n")
+  file(WRITE ${_bad_ref_dir}/cubic.ref
+    "ume_grad 2\nfield cubic\nspike -1\nzones 0\n")
+  file(WRITE ${_bad_ref_dir}/quadratic-spike.ref
+    "ume_grad 2\nfield quadratic\nspike 3\nzones 0\n")
+  foreach(_bad IN ITEMS
+      "version3|is not a version 1 or 2 gradient reference"
+      "no-field|has no field line after its version"
+      "cubic|names an unknown field \"cubic\""
+      "quadratic-spike|is a quadratic reference, which spikes no zone, but its spike line names zone 3")
+    string(REPLACE "|" ";" _bad "${_bad}")
+    list(GET _bad 0 _name)
+    list(GET _bad 1 _why)
+    add_test(NAME partition_field_bad_reference_${_name}
+      COMMAND ${CMAKE_COMMAND}
+        "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>${_bad_ref_dir}/${_name}.ref"
+        -DSTATUS=failure
+        "-DEXPECT=${_name}\\.ref\" ${_why}.*Transport::abort: this rank could not read the reference"
+        ${_field_check}
+      WORKING_DIRECTORY ${PARTITION_WORKDIR})
+    set_tests_properties(partition_field_bad_reference_${_name} PROPERTIES
+      FIXTURES_REQUIRED refpart)
+  endforeach()
+
+  # A NaN gradient has to fail the comparison (`err > allowed` is false for a
+  # NaN).  One point of the reference partition is moved to NaN;
+  # partition_mpi_compare_ref, the same run on the intact partition, is the
+  # control.  Both run ume_mpi as a singleton, so the exit status is the
+  # driver's own.
+  add_test(NAME partition_nan_point_mesh
+    COMMAND point_mesh move ref.00000.ume nan.00000.ume 0 nan,nan,nan
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  add_test(NAME partition_nan_point_gid
+    COMMAND ${CMAKE_COMMAND} -E copy ref.00000.gid nan.00000.gid
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_nan_point_mesh partition_nan_point_gid
+    PROPERTIES FIXTURES_REQUIRED refpart FIXTURES_SETUP nanpart)
+  add_test(NAME partition_mpi_compare_ref
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
+      "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>zgrad.ref"
+      -DSTATUS=0
+      "-DEXPECT=zones compared, worst error [^\r\n]* of "
+      "-DREJECT=off by "
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_compare_ref PROPERTIES
+    FIXTURES_REQUIRED "refpart;zgradref")
+  # glibc prints a NaN with its sign bit, so "-nan" on x86-64.
+  add_test(NAME partition_mpi_compare_nan
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
+      "-DARGS=nan$<SEMICOLON>--compare$<SEMICOLON>zgrad.ref"
+      -DSTATUS=1
+      "-DEXPECT=off by -?nan[\r\n]"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+  set_tests_properties(partition_mpi_compare_nan PROPERTIES
+    FIXTURES_REQUIRED "nanpart;zgradref")
+  # A reference only some ranks can read has to take the job down, as an
+  # unreadable partition does; one rank shows abort() rather than a return.
+  add_test(NAME partition_mpi_compare_unreadable
+    COMMAND ${CMAKE_COMMAND}
+      -DPROGRAM=$<TARGET_FILE:ume_mpi>
+      "-DARGS=ref$<SEMICOLON>--compare$<SEMICOLON>no-such.ref"
+      -DSTATUS=failure
+      "-DEXPECT=\"no-such\\.ref\" for reading.*Transport::abort: this rank could not read the reference"
+      ${_exit_status_check}
+    WORKING_DIRECTORY ${PARTITION_WORKDIR})
+else()
+  message(STATUS "Tests: no MPI, so multi-rank tests are not registered")
 endif()
