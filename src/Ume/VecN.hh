@@ -53,20 +53,33 @@ public:
     data_.fill(v);
     return *this;
   }
+  /*! NOTE: these subscript through `data()`: std::array::operator[] under
+      _GLIBCXX_ASSERTIONS calls std::__glibcxx_assert_fail(), which device
+      code cannot. KOKKOS_ASSERT keeps a device-safe bounds check in debug
+      builds. */
   KOKKOS_INLINE_FUNCTION
-  constexpr T &operator[](size_t const i) { return data_[i]; }
+  constexpr T &operator[](size_t const i) {
+    KOKKOS_ASSERT(i < N);
+    return data_.data()[i];
+  }
   KOKKOS_INLINE_FUNCTION
-  constexpr T const &operator[](size_t const i) const { return data_[i]; }
+  constexpr T const &operator[](size_t const i) const {
+    KOKKOS_ASSERT(i < N);
+    return data_.data()[i];
+  }
+  /*! The arithmetic operators below subscript through `data()` for the same
+      reason as operator[] above. Their loops are bounded by N, so no
+      KOKKOS_ASSERT is needed. */
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator+=(const_ref rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] += rhs.data_[i];
+      data_.data()[i] += rhs.data_.data()[i];
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator+=(T const &rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] += rhs;
+      data_.data()[i] += rhs;
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
@@ -82,13 +95,13 @@ public:
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator-=(const_ref rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] -= rhs.data_[i];
+      data_.data()[i] -= rhs.data_.data()[i];
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator-=(T const &rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] -= rhs;
+      data_.data()[i] -= rhs;
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
@@ -104,13 +117,13 @@ public:
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator*=(const_ref rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] *= rhs.data_[i];
+      data_.data()[i] *= rhs.data_.data()[i];
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator*=(T const &rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] *= rhs;
+      data_.data()[i] *= rhs;
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
@@ -126,13 +139,13 @@ public:
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator/=(const_ref rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] /= rhs.data_[i];
+      data_.data()[i] /= rhs.data_.data()[i];
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
   constexpr ref operator/=(T const &rhs) {
     for (size_t i = 0; i < N; ++i)
-      data_[i] /= rhs;
+      data_.data()[i] /= rhs;
     return *this;
   }
   KOKKOS_INLINE_FUNCTION
@@ -145,8 +158,19 @@ public:
     lhs /= rhs;
     return lhs;
   }
-  
-  constexpr auto operator<=>(const_ref rhs) const = default;
+
+  /*! Not defaulted: std::array's operator<=> subscripts with std::array's
+      operator[], which operator[] above avoids. */
+  KOKKOS_INLINE_FUNCTION
+  constexpr std::compare_three_way_result_t<T> operator<=>(
+      const_ref rhs) const {
+    for (size_t i = 0; i < N; ++i) {
+      auto const c = data_.data()[i] <=> rhs.data_.data()[i];
+      if (c != 0)
+        return c;
+    }
+    return std::compare_three_way_result_t<T>::equivalent;
+  }
   constexpr bool operator==(const_ref rhs) const = default;
   constexpr bool operator==(T const &rhs) const {
     return std::all_of(

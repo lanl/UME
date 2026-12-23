@@ -14,6 +14,7 @@
 */
 
 #include "Ume/Decompose.hh"
+#include "Ume/index_map.hh"
 #include "Ume/random.hh"
 #include <algorithm>
 #include <bit>
@@ -174,7 +175,7 @@ void assign_owners(Pairs const &pairs, int nglobal, int nparts, Owner_Rule rule,
 /*! There is no `m:z>s`, so this is a counting sort over the stored map. */
 class Zone_Elements {
 public:
-  Zone_Elements(DS_Types::INTV_T const &e2z, std::vector<short> const &emask,
+  Zone_Elements(std::span<int const> const e2z, std::vector<short> const &emask,
       int nzones) {
     int const n = static_cast<int>(emask.size());
     csr_ = build_csr(
@@ -192,7 +193,8 @@ private:
 
 //! Throw unless `map` takes every non-ghost element to an index in `[0, n)`
 void require_range(char const *elem, char const *target,
-    DS_Types::INTV_T const &map, std::vector<short> const &emask, int const n) {
+    std::span<int const> const map, std::vector<short> const &emask,
+    int const n) {
   for (std::size_t e = 0; e < emask.size(); ++e) {
     int const t = map[e];
     if (emask[e] != 0 && (t < 0 || t >= n))
@@ -230,8 +232,8 @@ std::vector<int> zone_ranks(SOA_Idx::Mesh const &src, Zone_Map const &z2r) {
   int const zll = src.zones.size(), sll = src.sides.size();
   auto const &zmask = src.zones.mask;
   auto const &smask = src.sides.mask;
-  auto const &s2z = src.ds->caccess_intv("m:s>z");
-  auto const &s2s2 = src.ds->caccess_intv("m:s>s2");
+  auto const s2z = host_index_map(*src.ds, "m:s>z");
+  auto const s2s2 = host_index_map(*src.ds, "m:s>s2");
 
   std::vector<int> zrank(static_cast<std::size_t>(zll), -1);
   for (int z = 0; z < zll; ++z)
@@ -294,18 +296,18 @@ Decomposition build_decomposition(SOA_Idx::Mesh const &src, Zone_Map z2r,
           std::to_string(z2r[static_cast<std::size_t>(z)]) + ", outside [0, " +
           std::to_string(nparts) + ")");
 
-  auto const &c2z = src.ds->caccess_intv("m:c>z");
-  auto const &c2p = src.ds->caccess_intv("m:c>p");
-  auto const &s2z = src.ds->caccess_intv("m:s>z");
-  auto const &s2f = src.ds->caccess_intv("m:s>f");
-  auto const &s2e = src.ds->caccess_intv("m:s>e");
-  auto const &s2p1 = src.ds->caccess_intv("m:s>p1");
-  auto const &s2p2 = src.ds->caccess_intv("m:s>p2");
-  auto const &a2z = src.ds->caccess_intv("m:a>z");
-  auto const &e2p1 = src.ds->caccess_intv("m:e>p1");
-  auto const &e2p2 = src.ds->caccess_intv("m:e>p2");
-  auto const &f2z1 = src.ds->caccess_intv("m:f>z1");
-  auto const &f2z2 = src.ds->caccess_intv("m:f>z2");
+  auto const c2z = host_index_map(*src.ds, "m:c>z");
+  auto const c2p = host_index_map(*src.ds, "m:c>p");
+  auto const s2z = host_index_map(*src.ds, "m:s>z");
+  auto const s2f = host_index_map(*src.ds, "m:s>f");
+  auto const s2e = host_index_map(*src.ds, "m:s>e");
+  auto const s2p1 = host_index_map(*src.ds, "m:s>p1");
+  auto const s2p2 = host_index_map(*src.ds, "m:s>p2");
+  auto const a2z = host_index_map(*src.ds, "m:a>z");
+  auto const e2p1 = host_index_map(*src.ds, "m:e>p1");
+  auto const e2p2 = host_index_map(*src.ds, "m:e>p2");
+  auto const f2z1 = host_index_map(*src.ds, "m:f>z1");
+  auto const f2z2 = host_index_map(*src.ds, "m:f>z2");
 
   require_range("corner", "zone", c2z, cmask, zll);
   require_range("iota", "zone", a2z, amask, zll);
@@ -690,13 +692,14 @@ void extract(SOA_Idx::Mesh const &src, Decomposition const &d, int pe,
   //! Copy `name` from `src`, renumbering each entry through `to`
   auto remap = [&](char const *name, Renumber const &from, Renumber const &to,
                    char const *what) {
-    auto const &in = src.ds->caccess_intv(name);
-    auto &out = dst.ds->access_intv(name);
+    auto const in = host_index_map(*src.ds, name);
+    std::vector<int> out(static_cast<std::size_t>(from.size()));
     for (int l = 0; l < from.size(); ++l) {
       int const g = from.global(l);
       out[static_cast<std::size_t>(l)] =
           to.require(in[static_cast<std::size_t>(g)], what, g);
     }
+    assign_index_map(*dst.ds, name, out);
   };
 
   {
@@ -714,11 +717,12 @@ void extract(SOA_Idx::Mesh const &src, Decomposition const &d, int pe,
      side of this face", which is what a cut face looks like when there is no
      ghost layer to resolve it to.  Which of the two was z1 is preserved. */
   for (char const *name : {"m:f>z1", "m:f>z2"}) {
-    auto const &in = src.ds->caccess_intv(name);
-    auto &out = dst.ds->access_intv(name);
+    auto const in = host_index_map(*src.ds, name);
+    std::vector<int> out(static_cast<std::size_t>(f.size()));
     for (int l = 0; l < f.size(); ++l)
       out[static_cast<std::size_t>(l)] =
           z[in[static_cast<std::size_t>(f.global(l))]];
+    assign_index_map(*dst.ds, name, out);
   }
 
   remap("m:c>p", c, p, "m:c>p");
@@ -743,14 +747,15 @@ void extract(SOA_Idx::Mesh const &src, Decomposition const &d, int pe,
      counts a side only if `s <= s2`. */
   for (char const *name : {"m:s>s2", "m:s>s3", "m:s>s4", "m:s>s5"}) {
     bool const is_s2 = std::string_view{name} == "m:s>s2";
-    auto const &in = src.ds->caccess_intv(name);
-    auto &out = dst.ds->access_intv(name);
+    auto const in = host_index_map(*src.ds, name);
+    std::vector<int> out(static_cast<std::size_t>(s.size()));
     for (int l = 0; l < s.size(); ++l) {
       int const gp = in[static_cast<std::size_t>(s.global(l))];
       int const partner = (gp >= 0) ? s[gp] : -1;
       out[static_cast<std::size_t>(l)] =
           (partner >= 0) ? partner : (is_s2 ? l : -1);
     }
+    assign_index_map(*dst.ds, name, out);
   }
 
   if (src.iotas.size() > 0) {

@@ -18,6 +18,7 @@
 
 #include "Ume/Comm_Neighbors.hh"
 #include "Ume/DS_Types.hh"
+#include "Ume/device_mirror.hh"
 #include <algorithm>
 #include <iterator>
 #include <type_traits>
@@ -62,8 +63,16 @@ public:
 public:
   //! Initialize based on entity neighbors
   /*! This creates a single communication buffer and a buffer index to entity
-      index map that spans all of the neighboring partitions. */
-  explicit Buffers(Neighbors const &neighs);
+      index map that spans all of the neighboring partitions.  The device-side
+      pack and unpack need the map on the device: given `device_map`, they take
+      it from there, uploading it only when it is marked stale or changes
+      length, rather than every time.  An Entity keeps one for each of its
+      neighbor lists.  `unique_per_remote` says that
+      Comm::elements_unique_per_remote(neighs) holds; unpack() stays on the
+      host where it does not. */
+  explicit Buffers(Neighbors const &neighs,
+      DeviceMirror<size_t> const *device_map = nullptr,
+      bool unique_per_remote = true);
   Buffers() = delete;
 
   /* You can write your own buffer pack/unpack functions using these
@@ -76,14 +85,34 @@ public:
   size_t const *buf2ent() const { return b2e_m.data(); }
 
   //! Fill the buffer from an entity-wide field
-  /*! Convenience implementation.  If you are doing a GPU implementation, it is
-    probably better to move this operation to the GPU, so that you don't have
-     to move the entire field to the host and back. */
+  /*! On whichever side holds the field's newest contents: the device, for an
+      array field whose device side was modified since its host side was
+      current, so that the field stays on the device and only the buffer is
+      copied to the host for the transport; the host otherwise -- every
+      std::vector field, and every field where DefaultMemSpace is HostSpace. */
   void pack(T const &entity_field);
   //! Scatter from buffer to field, combining field elements with Op
   /*! You may be getting values for a single element from multiple remotes, so
-      Op is used to combine those with the existing value. */
+      Op is used to combine those with the existing value.  On the same side as
+      pack(), by the same rule, except on the host when a remote lists an
+      element twice: unpack_device()'s kernels would race. */
   void unpack(T &entity_field, Op op);
+
+  //! pack() on the host, whatever the field is
+  void pack_host(T const &entity_field);
+  //! unpack() on the host, whatever the field is
+  void unpack_host(T &entity_field, Op op);
+  //! pack() in a device kernel, for an array field
+  void pack_device(T const &entity_field)
+    requires Rank1DualView<T>;
+  //! unpack() in device kernels, for an array field
+  /*! One kernel per remote, in remote order.  No remote may list an element
+      twice (Comm::elements_unique_per_remote()): then no two entries of one
+      kernel write the same element, and an element that several remotes send
+      combines their values in remote order, as unpack_host() does: the
+      results are the same, bit for bit, with no atomics. */
+  void unpack_device(T &entity_field, Op op)
+    requires Rank1DualView<T>;
 
 public:
   //! Information for one remote process
@@ -104,6 +133,13 @@ public:
 
   //! The actual communication buffer, used for all Remotes.
   std::vector<base_type> buf;
+
+private:
+  //! The buffer index to entity index map, on the device
+  DeviceMirror<size_t>::view_type device_b2e() const;
+
+  DeviceMirror<size_t> const *device_map_;
+  bool unique_per_remote_;
 };
 
 } // namespace Comm

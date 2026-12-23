@@ -17,6 +17,7 @@
 #include "Ume/SOA_Idx_Mesh.hh"
 #include "Ume/utils.hh"
 #include <cassert>
+#include <optional>
 
 namespace Ume {
 
@@ -93,6 +94,8 @@ void Entity::read(std::istream &is) {
   read_bin<Comm::Neighbors>(is, mySrcs);
   read_bin(is, subsets);
   skip_line(is);
+  masks_changed();
+  neighbors_changed();
 }
 
 bool Entity::operator==(Entity const &rhs) const {
@@ -125,36 +128,53 @@ void Entity::resize(int const local, int const total, int const ghost) {
   src_idx.resize(ghost);
   ghost_mask.resize(ghost);
   lsize_ = local;
+  masks_changed();
+  neighbors_changed();
 }
 
+namespace {
+bool unique_per_remote(
+    Comm::Neighbors const &neighs, std::optional<bool> &cache) {
+  if (!cache)
+    cache = Comm::elements_unique_per_remote(neighs);
+  return *cache;
+}
+} // namespace
+
 template <typename FT> void Entity::gather(Comm::Op const op, FT &field) {
-  assert(static_cast<int>(field.size()) == size());
+  assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
-  Comm::Buffers<FT> cpyBufs(myCpys);
-  Comm::Buffers<FT> srcBufs(mySrcs);
+  Comm::Buffers<FT> cpyBufs(
+      myCpys, &cpy_map_mirror_, unique_per_remote(myCpys, cpys_unique_));
+  Comm::Buffers<FT> srcBufs(
+      mySrcs, &src_map_mirror_, unique_per_remote(mySrcs, srcs_unique_));
   cpyBufs.pack(field);
   comm().exchange(cpyBufs, srcBufs); // send local copies to remote sources
   srcBufs.unpack(field, op);
 }
 
 template <typename FT> void Entity::scatter(FT &field) {
-  assert(static_cast<int>(field.size()) == size());
+  assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
-  Comm::Buffers<FT> cpyBufs(myCpys);
-  Comm::Buffers<FT> srcBufs(mySrcs);
+  Comm::Buffers<FT> cpyBufs(
+      myCpys, &cpy_map_mirror_, unique_per_remote(myCpys, cpys_unique_));
+  Comm::Buffers<FT> srcBufs(
+      mySrcs, &src_map_mirror_, unique_per_remote(mySrcs, srcs_unique_));
   srcBufs.pack(field);
   comm().exchange(srcBufs, cpyBufs); // send local sources to remote copies
   cpyBufs.unpack(field, Comm::Op::OVERWRITE);
 }
 
 template <typename FT> void Entity::gathscat(Comm::Op const op, FT &field) {
-  assert(static_cast<int>(field.size()) == size());
+  assert(static_cast<int>(Ume::field_size(field)) == size());
   if (!comm().does_exchanges())
     return;
-  Comm::Buffers<FT> cpyBufs(myCpys);
-  Comm::Buffers<FT> srcBufs(mySrcs);
+  Comm::Buffers<FT> cpyBufs(
+      myCpys, &cpy_map_mirror_, unique_per_remote(myCpys, cpys_unique_));
+  Comm::Buffers<FT> srcBufs(
+      mySrcs, &src_map_mirror_, unique_per_remote(mySrcs, srcs_unique_));
   cpyBufs.pack(field);
   comm().exchange(cpyBufs, srcBufs);
   /* srcBufs now contains the remote copy values */
@@ -177,11 +197,22 @@ template void Entity::scatter<DS_Types::DBLV_T>(DS_Types::DBLV_T &field);
 template void Entity::gathscat<DS_Types::DBLV_T>(
     Comm::Op const op, DS_Types::DBLV_T &field);
 
+template void Entity::gather<DS_Types::DBLA_T>(
+    Comm::Op const op, DS_Types::DBLA_T &field);
+template void Entity::scatter<DS_Types::DBLA_T>(DS_Types::DBLA_T &field);
+template void Entity::gathscat<DS_Types::DBLA_T>(
+    Comm::Op const op, DS_Types::DBLA_T &field);
+
 template void Entity::gather<DS_Types::VEC3V_T>(
     Comm::Op const op, DS_Types::VEC3V_T &field);
 template void Entity::scatter<DS_Types::VEC3V_T>(DS_Types::VEC3V_T &field);
 template void Entity::gathscat<DS_Types::VEC3V_T>(
     Comm::Op const op, DS_Types::VEC3V_T &field);
+template void Entity::gather<DS_Types::VEC3A_T>(
+    Comm::Op const op, DS_Types::VEC3A_T &field);
+template void Entity::scatter<DS_Types::VEC3A_T>(DS_Types::VEC3A_T &field);
+template void Entity::gathscat<DS_Types::VEC3A_T>(
+    Comm::Op const op, DS_Types::VEC3A_T &field);
 
 } // namespace SOA_Idx
 } // namespace Ume

@@ -27,7 +27,9 @@
 #include "Ume/Partition_Graph.hh"
 #include "Ume/Partition_Metrics.hh"
 #include "Ume/Partition_Reorder.hh"
+#include "Ume/array_types.hh"
 #include "Ume/face_area.hh"
+#include "Ume/index_map.hh"
 #include "Ume/mesh_audit.hh"
 #include "Ume/partition_check.hh"
 #include <algorithm>
@@ -1551,7 +1553,7 @@ TEST_CASE("decompose: ghosts name only entities the rank already holds",
     Mesh mesh;
     Part::Decomposition const d = decompose(mesh, c);
     auto const &s2zm = mesh.ds->caccess_intv("m:s>z");
-    auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+    auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
     auto const &s2e = mesh.ds->caccess_intv("m:s>e");
     auto const &s2p1 = mesh.ds->caccess_intv("m:s>p1");
     auto const &s2p2 = mesh.ds->caccess_intv("m:s>p2");
@@ -1559,9 +1561,9 @@ TEST_CASE("decompose: ghosts name only entities the rank already holds",
     auto const &s2c2 = mesh.ds->caccess_intv("m:s>c2");
     auto const &s2s3 = mesh.ds->caccess_intv("m:s>s3");
     auto const &s2s4 = mesh.ds->caccess_intv("m:s>s4");
-    auto const &s2s2 = mesh.ds->caccess_intv("m:s>s2");
-    auto const &c2z = mesh.ds->caccess_intv("m:c>z");
-    auto const &c2p = mesh.ds->caccess_intv("m:c>p");
+    auto const s2s2 = Ume::host_index_map(*mesh.ds, "m:s>s2");
+    auto const c2z = Ume::host_index_map(*mesh.ds, "m:c>z");
+    auto const c2p = Ume::host_index_map(*mesh.ds, "m:c>p");
 
     for (int r = 0; r < c.nparts; ++r) {
       auto here = [r](Part::Entity_Layout const &l, int g) {
@@ -1614,7 +1616,7 @@ namespace {
 /*! The audit invariant a cut face is most likely to break.  It is decided by
     which sides get imported, so it can be checked from the layouts alone. */
 long lonely_facets(Mesh const &mesh, Part::Decomposition const &d) {
-  auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+  auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
   auto const &s2e = mesh.ds->caccess_intv("m:s>e");
   long lonely = 0;
   for (int r = 0; r < d.nparts; ++r) {
@@ -1702,10 +1704,10 @@ TEST_CASE(
   Part::Decompose_Options dopt;
   dopt.ghosts = Part::Ghost_Depth::NONE;
   Part::Decomposition const d = decompose(mesh, c, dopt);
-  auto const &src_s2s2 = mesh.ds->caccess_intv("m:s>s2");
-  Ume::DS_Types::DBLV_T serial_area(
-      static_cast<std::size_t>(mesh.faces.size()));
+  auto const src_s2s2 = Ume::host_index_map(*mesh.ds, "m:s>s2");
+  Ume::DS_Types::DBLA_T serial_area("serial_area", mesh.faces.size());
   Ume::calc_face_area(mesh, serial_area);
+  auto const h_serial_area = Ume::host_read(serial_area);
 
   int cut = 0;
   for (int r = 0; r < c.nparts; ++r) {
@@ -1714,7 +1716,7 @@ TEST_CASE(
     Ume::attach_serial_transport(part);
     Part::extract(mesh, d, r, part);
 
-    auto const &s2s2 = part.ds->caccess_intv("m:s>s2");
+    auto const s2s2 = Ume::host_index_map(*part.ds, "m:s>s2");
     int const sll = part.sides.size();
     for (int s = 0; s < sll; ++s) {
       int const gp =
@@ -1728,14 +1730,27 @@ TEST_CASE(
     check_rings(mesh, d, r, part);
 
     /* A COPY face gets its area from its SOURCE's rank, which is not here. */
-    Ume::DS_Types::DBLV_T area(static_cast<std::size_t>(part.faces.size()));
+    Ume::DS_Types::DBLA_T area("area", part.faces.size());
     Ume::calc_face_area(part, area);
-    for (int f = 0; f < part.faces.size(); ++f)
-      if (part.faces.comm_type[static_cast<std::size_t>(f)] !=
-          SOA_Idx::Entity::COPY)
-        CHECK(area[static_cast<std::size_t>(f)] ==
-            Catch::Approx(serial_area[static_cast<std::size_t>(
-                d.faces.global_index(r, f))]));
+    auto const first_wrong_area = [&] {
+      auto const h_area = Ume::host_read(area);
+      for (int f = 0; f < part.faces.size(); ++f)
+        if (part.faces.comm_type[static_cast<std::size_t>(f)] !=
+                SOA_Idx::Entity::COPY &&
+            h_area(f) !=
+                Catch::Approx(h_serial_area(d.faces.global_index(r, f))))
+          return f;
+      return -1;
+    };
+    CHECK(first_wrong_area() == -1);
+    /* Positive control: one changed face is found, which also shows that
+       some face was compared. */
+    auto const compared = std::ranges::find_if(part.faces.comm_type,
+        [](int const t) { return t != SOA_Idx::Entity::COPY; });
+    REQUIRE(compared != part.faces.comm_type.end());
+    int const f0 = static_cast<int>(compared - part.faces.comm_type.begin());
+    Ume::host_write(area)(f0) += 1.0;
+    CHECK(first_wrong_area() == f0);
   }
   CHECK(cut > 0);
 }
@@ -1745,7 +1760,7 @@ TEST_CASE("decompose: boundary zones follow their real zone", "[partition]") {
   Mesh mesh;
   Part::Decomposition const d = decompose(mesh, c);
   auto const &s2z = mesh.ds->caccess_intv("m:s>z");
-  auto const &s2s2 = mesh.ds->caccess_intv("m:s>s2");
+  auto const s2s2 = Ume::host_index_map(*mesh.ds, "m:s>s2");
   auto const &smask = mesh.sides.mask;
   auto const &zmask = mesh.zones.mask;
 
@@ -1849,7 +1864,7 @@ TEST_CASE(
         std::invalid_argument, MessageMatches(ContainsSubstring("side 0")));
   }
   SECTION("a corner in no zone") {
-    mesh.ds->access_intv("m:c>z")[0] = -1;
+    Ume::host_write(mesh.ds->access_inta("m:c>z"))(0) = -1;
     CHECK_THROWS_MATCHES(Part::build_decomposition(mesh, z2r, 2),
         std::invalid_argument, MessageMatches(ContainsSubstring("corner 0")));
   }
@@ -2285,7 +2300,7 @@ TEST_CASE("audit: a shared boundary point is not held to part of its normal",
         SOA_Idx::audit(*part, report, SOA_Idx::Audit_Options{}).ok();
     INFO(report.str());
     CHECK(ok);
-    auto const &norm = part->ds->caccess_vec3v("point_norm");
+    auto const norm = Ume::host_read(part->ds->caccess_vec3a("point_norm"));
     for (int p = 0; p < part->points.local_size(); ++p)
       if (part->points.mask[static_cast<std::size_t>(p)] < 0 &&
           !(vectormag(norm[static_cast<std::size_t>(p)]) > 0.5))
@@ -2544,8 +2559,8 @@ namespace {
 /*! Under `POINT_ADJACENT` such a zone brings one corner, so its coordinates
     are that point's, which every zone around the point contains. */
 std::map<int, std::vector<int>> one_point_ghost_zones(Mesh const &part) {
-  auto const &c2z = part.ds->caccess_intv("m:c>z");
-  auto const &c2p = part.ds->caccess_intv("m:c>p");
+  auto const c2z = Ume::host_index_map(*part.ds, "m:c>z");
+  auto const c2p = Ume::host_index_map(*part.ds, "m:c>p");
   std::map<int, std::vector<int>> points_of;
   for (int c = part.corners.local_size(); c < part.corners.size(); ++c)
     points_of[c2z[static_cast<std::size_t>(c)]].push_back(
@@ -2629,7 +2644,7 @@ void drop_ghost_zone(
   /* Last first, so the indices still to visit hold. */
   for (auto const &[layout, name] :
       {std::pair{&d.sides, "m:s>z"}, std::pair{&d.corners, "m:c>z"}}) {
-    auto const &e2z = mesh.ds->caccess_intv(name);
+    auto const e2z = Ume::host_index_map(*mesh.ds, name);
     for (int j = layout->ghost_local_size(r) - 1; j >= 0; --j)
       if (e2z[static_cast<std::size_t>(
               layout->global_index(r, layout->local_size(r) + j))] == z)
@@ -2768,7 +2783,9 @@ TEST_CASE("check: a ghost's map that only the serial mesh vouches for",
     map("m:s>p1")[side] = part.points.size();
   }
   SECTION("m:s>z is out of range") { map("m:s>z")[side] = part.zones.size(); }
-  SECTION("m:c>z is out of range") { map("m:c>z")[corner] = part.zones.size(); }
+  SECTION("m:c>z is out of range") {
+    Ume::host_write(part.ds->access_inta("m:c>z"))(corner) = part.zones.size();
+  }
   SECTION("m:f>z1/z2 names another ghost zone") {
     int const nl = part.zones.local_size(), n = part.zones.size();
     bool moved{false};
@@ -2808,8 +2825,8 @@ TEST_CASE("check: a point ghost sourced by another zone at its point is caught",
       int const pe = part.zones.src_pe[i];
       Mesh const &there = *s.parts[static_cast<std::size_t>(pe)];
       int const lp = s.d.points.local_index(pe, s.d.points.global_index(r, p));
-      auto const &c2p = there.ds->caccess_intv("m:c>p");
-      auto const &c2z = there.ds->caccess_intv("m:c>z");
+      auto const c2p = Ume::host_index_map(*there.ds, "m:c>p");
+      auto const c2z = Ume::host_index_map(*there.ds, "m:c>z");
       for (int c = 0; c < there.corners.local_size() && !moved; ++c) {
         int const z = c2z[static_cast<std::size_t>(c)];
         if (c2p[static_cast<std::size_t>(c)] == lp &&
@@ -2889,7 +2906,9 @@ TEST_CASE("check: an array of the wrong length is reported and not read",
         std::to_string(rank.sides.size()) + " sides";
   }
   SECTION("on the serial mesh") {
-    s.mesh.ds->access_intv("m:c>p").resize(10);
+    auto const map = Ume::host_index_map(*s.mesh.ds, "m:c>p");
+    Ume::assign_index_map(
+        *s.mesh.ds, "m:c>p", std::vector<int>(map.begin(), map.begin() + 10));
     expected = "the serial mesh: m:c>p has 10 entries for " +
         std::to_string(s.mesh.corners.size()) + " corners";
   }

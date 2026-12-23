@@ -56,8 +56,8 @@ bool Zones::VAR_zcoord::init_() const {
   int const zl = zones().local_size();
   int const zll = zones().size();
   int const cl = corners().local_size();
-  auto const &c2z{caccess_intv("m:c>z")};
-  auto const &c2p{caccess_intv("m:c>p")};
+  auto const &c2z{caccess_inta("m:c>z")};
+  auto const &c2p{caccess_inta("m:c>p")};
   auto const &pcoord{caccess_vec3v("pcoord")};
   auto const &cmask{corners().mask};
 
@@ -69,8 +69,8 @@ bool Zones::VAR_zcoord::init_() const {
   Kokkos::View<Vec3 *, HostSpace> h_zcoord(zcoord.data(), zcoord.size());
   Kokkos::View<const Vec3 *, HostSpace> h_pcoord(pcoord.data(), pcoord.size());
   Kokkos::View<const short *, HostSpace> h_cmask(cmask.data(), cmask.size());
-  Kokkos::View<const int *, HostSpace> h_c2z(c2z.data(), c2z.size());
-  Kokkos::View<const int *, HostSpace> h_c2p(c2p.data(), c2p.size());
+  auto const h_c2z = Ume::host_read(c2z);
+  auto const h_c2p = Ume::host_read(c2p);
   Kokkos::View<int *, HostSpace> h_num_zone_pts(
       num_zone_pts.data(), num_zone_pts.size());
 
@@ -104,8 +104,8 @@ bool Zones::VAR_zone_to_pt_zone::init_() const {
   int const zll = zones().size();
   int const cll = corners().size();
   auto const &p2zs{caccess_intrr("m:p>zs")};
-  auto const &c2p{caccess_intv("m:c>p")};
-  auto const &c2z{caccess_intv("m:c>z")};
+  auto const c2p{Ume::host_read(caccess_inta("m:c>p"))};
+  auto const c2z{Ume::host_read(caccess_inta("m:c>z"))};
   auto &z2pz = mydata_intrr();
   z2pz.init(zll);
   std::vector<std::set<int>> accum(zll);
@@ -131,8 +131,8 @@ bool Zones::VAR_zone_to_points::init_() const {
   int const pll = points().size();
   int const zll = zones().size();
   int const cll = corners().size();
-  auto const &c2p{caccess_intv("m:c>p")};
-  auto const &c2z{caccess_intv("m:c>z")};
+  auto const c2p{Ume::host_read(caccess_inta("m:c>p"))};
+  auto const c2z{Ume::host_read(caccess_inta("m:c>z"))};
   auto &z2p = mydata_intrr();
   z2p.init(zll);
   std::vector<std::vector<int>> accum(zll);
@@ -157,7 +157,7 @@ bool Zones::VAR_zone_to_corners::init_() const {
   VAR_INIT_PREAMBLE("VAR_zone_to_corners");
   int const zll = zones().size();
   int const cll = corners().size();
-  auto const &c2z{caccess_intv("m:c>z")};
+  auto const c2z{Ume::host_read(caccess_inta("m:c>z"))};
   auto &z2c = mydata_intrr();
   z2c.init(zll);
   std::vector<std::vector<int>> accum(zll);

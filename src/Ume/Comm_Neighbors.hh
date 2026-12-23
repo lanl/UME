@@ -44,6 +44,11 @@ using Neighbors = std::vector<Neighbor>;
     need not, since a source can have a copy on several remotes. */
 bool elements_unique(Neighbors const &neighs);
 
+//! Whether no remote of `neighs` lists an element twice
+/*! What Buffers::unpack_device() needs of its list.  An Entity's mySrcs need
+    not pass: a remote can hold several copies of one source. */
+bool elements_unique_per_remote(Neighbors const &neighs);
+
 } // namespace Comm
 
 //! Binary write specialization for Ume::Comm::Neighbors

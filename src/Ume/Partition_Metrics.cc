@@ -14,6 +14,7 @@
 */
 
 #include "Ume/Partition_Metrics.hh"
+#include "Ume/index_map.hh"
 #include <algorithm>
 #include <iomanip>
 #include <numeric>
@@ -50,8 +51,8 @@ std::vector<Face_Cut> face_cuts(Mesh const &src, Decomposition const &d) {
   int const fll = src.faces.size(), zll = src.zones.size();
   auto const &fmask = src.faces.mask;
   auto const &zmask = src.zones.mask;
-  auto const &f2z1 = src.ds->caccess_intv("m:f>z1");
-  auto const &f2z2 = src.ds->caccess_intv("m:f>z2");
+  auto const f2z1 = host_index_map(*src.ds, "m:f>z1");
+  auto const f2z2 = host_index_map(*src.ds, "m:f>z2");
 
   std::vector<Face_Cut> cuts(static_cast<std::size_t>(fll));
   for (int f = 0; f < fll; ++f) {
@@ -77,9 +78,9 @@ std::vector<Face_Cut> face_cuts(Mesh const &src, Decomposition const &d) {
 long cut_face_points(Mesh const &src, std::vector<Face_Cut> const &cuts) {
   int const sll = src.sides.size();
   auto const &smask = src.sides.mask;
-  auto const &s2f = src.ds->caccess_intv("m:s>f");
-  auto const &s2p1 = src.ds->caccess_intv("m:s>p1");
-  auto const &s2p2 = src.ds->caccess_intv("m:s>p2");
+  auto const s2f = host_index_map(*src.ds, "m:s>f");
+  auto const s2p1 = host_index_map(*src.ds, "m:s>p1");
+  auto const s2p2 = host_index_map(*src.ds, "m:s>p2");
 
   std::vector<std::pair<int, int>> fp;
   for (int s = 0; s < sll; ++s) {
@@ -292,8 +293,8 @@ void report(Metrics const &m, std::ostream &os) {
   }
 
   long const lambda1 = m.kinds[POINT].duplicated;
-  /* `gradzatz` moves a DBLV and a VEC3V through `points.gathscat`, each of
-     which sends and receives, plus a VEC3V `scatter`: (8 + 24) * 2 + 24
+  /* `gradzatz` moves a DBLA and a VEC3A through `points.gathscat`, each of
+     which sends and receives, plus a VEC3A `scatter`: (8 + 24) * 2 + 24
      bytes per duplicated point. */
   os << "  cut faces:           " << m.cut_faces << " of " << m.interior_faces
      << " interior, " << m.cut_face_points << " points on them\n"

@@ -43,8 +43,10 @@ set(UME_INCLUDE_FILES
   Timer.hh
   VecN.hh
   atomic_add.hh
+  device_mirror.hh
   face_area.hh
   gradient.hh
+  index_map.hh
   mesh_audit.hh
   partition_check.hh
   renumbering.hh
@@ -88,6 +90,7 @@ add_library(Ume
   SOA_Idx_Iotas.cc
   face_area.cc
   gradient.cc
+  index_map.cc
   mesh_audit.cc
   partition_check.cc
   renumbering.cc
@@ -95,11 +98,15 @@ add_library(Ume
   process_mgmt.cc
   )
 
-# Note: UME_SERIAL is defined in the top-level CMakeLists.txt, so that every
-# target in the project sees the same execution-space typedefs.  A project
-# that links an installed Ume has to see them too.
+# Note: UME_SERIAL and UME_DISCRETE_DEVICE_MEMORY change the typedefs in
+# mem_exec_spaces.hh, so a project that links an installed Ume has to see
+# them too.
 if (UME_SERIAL)
   target_compile_definitions(Ume INTERFACE $<INSTALL_INTERFACE:UME_SERIAL>)
+endif()
+if (UME_DISCRETE_DEVICE_MEMORY)
+  target_compile_definitions(Ume INTERFACE
+    $<INSTALL_INTERFACE:UME_DISCRETE_DEVICE_MEMORY>)
 endif()
 
 # Build option to compile and link with LLVM ASAN/UBSAN for
@@ -158,8 +165,15 @@ target_compile_options(Ume
 
 if (Kokkos_ENABLE_CUDA)
   if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    # Clang offload
+    # Clang offload. nvcc_wrapper reports as its host compiler: it takes the
+    # nvcc branch below with g++ as host, and this one with clang++.
     target_compile_options(Ume PUBLIC -Wno-unknown-cuda-version -Wno-deprecated-attributes)
+    # Clang applies relaxed constexpr by default and rejects
+    # --expt-relaxed-constexpr as an unknown argument.
+    if (NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+      # Clang emits device debug info with plain -g; it has no -G.
+      target_compile_options(Ume PUBLIC -g)
+    endif()
   else()
     # nvcc + GNU
     target_compile_options(Ume PUBLIC --expt-relaxed-constexpr)

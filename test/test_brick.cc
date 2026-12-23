@@ -17,7 +17,9 @@
 */
 
 #include "Ume/Brick_Mesh.hh"
+#include "Ume/array_types.hh"
 #include "Ume/gradient.hh"
+#include "Ume/index_map.hh"
 #include "Ume/mesh_audit.hh"
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -91,7 +93,7 @@ void add_iotas(Mesh &mesh) {
       static_cast<int>(SOA_Idx::Entity::INTERNAL));
 
   auto const &s2z = mesh.ds->caccess_intv("m:s>z");
-  auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+  auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
   auto const &s2e = mesh.ds->caccess_intv("m:s>e");
   auto const &s2p1 = mesh.ds->caccess_intv("m:s>p1");
   auto const &s2p2 = mesh.ds->caccess_intv("m:s>p2");
@@ -308,23 +310,41 @@ TEST_CASE("brick: survives a write/read round trip", "[brick]") {
 }
 
 TEST_CASE("brick: gradient of a constant field vanishes", "[brick][gradient]") {
+  int controlled{0};
   for (auto const &spec : sweep()) {
     INFO(describe(spec));
     Mesh mesh;
     Ume::attach_serial_transport(mesh);
     Brick::build(spec, mesh);
 
-    DS_Types::DBLV_T zone_field(static_cast<size_t>(mesh.zones.size()), 3.25);
-    DS_Types::VEC3V_T zgrad, pgrad;
-    gradzatz(mesh, zone_field, zgrad, pgrad);
+    DS_Types::DBLA_T zone_field("zone_field", mesh.zones.size());
+    Kokkos::deep_copy(Ume::host_overwrite(zone_field), 3.25);
+    DS_Types::VEC3A_T zgrad("zgrad", 0), pgrad("pgrad", 0);
+    //! The largest gradient at a local point or zone
+    auto worst_gradient = [&] {
+      gradzatz(mesh, zone_field, zgrad, pgrad);
+      auto const h_pgrad = Ume::host_read(pgrad);
+      auto const h_zgrad = Ume::host_read(zgrad);
+      double worst{0.0};
+      for (int p = 0; p < mesh.points.local_size(); ++p)
+        worst = std::max(worst, vectormag(h_pgrad(p)));
+      for (int z = 0; z < mesh.zones.local_size(); ++z)
+        worst = std::max(worst, vectormag(h_zgrad(z)));
+      return worst;
+    };
+    CHECK(worst_gradient() < 1e-13);
 
-    double worst{0.0};
-    for (int p = 0; p < mesh.points.local_size(); ++p)
-      worst = std::max(worst, vectormag(pgrad[p]));
-    for (int z = 0; z < mesh.zones.local_size(); ++z)
-      worst = std::max(worst, vectormag(zgrad[z]));
-    CHECK(worst < 1e-13);
+    /* The control, where the brick has a second real zone for the field to
+       differ from. */
+    auto const &zmask = mesh.zones.mask;
+    if (std::ranges::count_if(zmask, [](short const m) { return m >= 1; }) >
+        1) {
+      Ume::host_write(zone_field)(0) += 1.0;
+      CHECK(worst_gradient() > 1e-3);
+      ++controlled;
+    }
   }
+  CHECK(controlled > 0);
 }
 
 /*! The corner gradient reproduces a linear field exactly only where the
@@ -348,7 +368,7 @@ TEST_CASE("brick: gradient of a linear field is exact on a uniform stencil",
     auto const &zmask = mesh.zones.mask;
     auto const &pmask = mesh.points.mask;
     auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
-    auto const &c2p = mesh.ds->caccess_intv("m:c>p");
+    auto const c2p = Ume::host_index_map(*mesh.ds, "m:c>p");
 
     //! Is every cell touching this point of the same type?
     auto uniform_stencil = [&](int const p) {
@@ -375,12 +395,17 @@ TEST_CASE("brick: gradient of a linear field is exact on a uniform stencil",
       return same;
     };
 
-    DS_Types::DBLV_T zone_field(static_cast<size_t>(mesh.zones.size()), 0.0);
-    for (int z = 0; z < mesh.zones.size(); ++z)
-      zone_field[z] = dotprod(slope, zcoord[z]);
+    DS_Types::DBLA_T zone_field("zone_field", mesh.zones.size());
+    {
+      auto const h_zone_field = Ume::host_overwrite(zone_field);
+      for (int z = 0; z < mesh.zones.size(); ++z)
+        h_zone_field(z) = dotprod(slope, zcoord[z]);
+    }
 
-    DS_Types::VEC3V_T zgrad, pgrad;
+    DS_Types::VEC3A_T zgrad("zgrad", 0), pgrad("pgrad", 0);
     gradzatz(mesh, zone_field, zgrad, pgrad);
+    auto const h_pgrad = Ume::host_read(pgrad);
+    auto const h_zgrad = Ume::host_read(zgrad);
 
     int checked{0};
     for (int p = 0; p < mesh.points.local_size(); ++p) {
@@ -389,7 +414,7 @@ TEST_CASE("brick: gradient of a linear field is exact on a uniform stencil",
       if (!uniform_stencil(p))
         continue;
       INFO("point " << p);
-      REQUIRE(vectormag(pgrad[p] - slope) < 1e-11);
+      REQUIRE(vectormag(h_pgrad(p) - slope) < 1e-11);
       ++checked;
     }
     for (int z = 0; z < mesh.zones.local_size(); ++z) {
@@ -401,7 +426,7 @@ TEST_CASE("brick: gradient of a linear field is exact on a uniform stencil",
       if (!ok)
         continue;
       INFO("zone " << z);
-      REQUIRE(vectormag(zgrad[z] - slope) < 1e-11);
+      REQUIRE(vectormag(h_zgrad(z) - slope) < 1e-11);
       ++checked;
     }
     if (spec.nx > 1 && spec.ny > 1 && spec.nz > 1)
@@ -421,7 +446,7 @@ TEST_CASE("brick: gradzatz and gradzatz_invert agree", "[brick][gradient]") {
     auto const &pmask = mesh.points.mask;
     auto const &zmask = mesh.zones.mask;
     auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
-    auto const &c2p = mesh.ds->caccess_intv("m:c>p");
+    auto const c2p = Ume::host_index_map(*mesh.ds, "m:c>p");
     int delta_zone{-1};
     for (int z = 0; z < mesh.zones.local_size() && delta_zone < 0; ++z) {
       if (zmask[z] < 1)
@@ -434,21 +459,33 @@ TEST_CASE("brick: gradzatz and gradzatz_invert agree", "[brick][gradient]") {
     }
     REQUIRE(delta_zone >= 0);
 
-    DS_Types::DBLV_T zone_field(static_cast<size_t>(mesh.zones.size()), 0.0);
-    zone_field[delta_zone] = 1.0;
+    DS_Types::DBLA_T zone_field("zone_field", mesh.zones.size());
+    Ume::host_write(zone_field)(delta_zone) = 1.0;
 
-    DS_Types::VEC3V_T zgrad, pgrad, zgrad_inv, pgrad_inv;
+    DS_Types::VEC3A_T zgrad("zgrad", 0), pgrad("pgrad", 0);
+    DS_Types::VEC3A_T zgrad_inv("zgrad_inv", 0), pgrad_inv("pgrad_inv", 0);
     gradzatz(mesh, zone_field, zgrad, pgrad);
     gradzatz_invert(mesh, zone_field, zgrad_inv, pgrad_inv);
 
-    for (int p = 0; p < mesh.points.local_size(); ++p) {
-      INFO("point " << p);
-      REQUIRE(vectormag(pgrad[p] - pgrad_inv[p]) <= GRAD_TOL);
-    }
-    for (int z = 0; z < mesh.zones.local_size(); ++z) {
-      INFO("zone " << z);
-      REQUIRE(vectormag(zgrad[z] - zgrad_inv[z]) <= GRAD_TOL);
-    }
+    //! The first of the first `n` elements where `a` and `b` disagree, or -1
+    auto first_disagreement = [](DS_Types::VEC3A_T const &a,
+                                  DS_Types::VEC3A_T const &b, int const n) {
+      auto const h_a = Ume::host_read(a);
+      auto const h_b = Ume::host_read(b);
+      for (int i = 0; i < n; ++i)
+        if (!(vectormag(h_a(i) - h_b(i)) <= GRAD_TOL))
+          return i;
+      return -1;
+    };
+    int const np = mesh.points.local_size(), nz = mesh.zones.local_size();
+    CHECK(first_disagreement(pgrad, pgrad_inv, np) == -1);
+    CHECK(first_disagreement(zgrad, zgrad_inv, nz) == -1);
+
+    /* The control: each pair is two arrays, so a change to one shows. */
+    Ume::host_write(pgrad_inv)(np - 1) += Vec3(1.0);
+    Ume::host_write(zgrad_inv)(nz - 1) += Vec3(1.0);
+    CHECK(first_disagreement(pgrad, pgrad_inv, np) == np - 1);
+    CHECK(first_disagreement(zgrad, zgrad_inv, nz) == nz - 1);
   }
 }
 
@@ -483,7 +520,7 @@ TEST_CASE("audit: a facet whose second side is a ghost still has two sides",
      that names it, and every corner that names it all go to mask 0
      together. */
   auto const &s2z = mesh.ds->caccess_intv("m:s>z");
-  auto const &c2z = mesh.ds->caccess_intv("m:c>z");
+  auto const c2z = Ume::host_index_map(*mesh.ds, "m:c>z");
   int ghost_zone = -1;
   for (int z = 0; z < mesh.zones.size(); ++z)
     if (mesh.zones.mask[static_cast<size_t>(z)] > 0) {
@@ -696,8 +733,8 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   std::ostringstream report;
 
   SECTION("broken m:s>s2 involution") {
-    auto &s2s2 = mesh.ds->access_intv("m:s>s2");
-    s2s2[0] = static_cast<int>(s2s2.size()) - 1;
+    auto const s2s2 = Ume::host_write(mesh.ds->access_inta("m:s>s2"));
+    s2s2(0) = static_cast<int>(s2s2.extent(0)) - 1;
     auto const res = SOA_Idx::audit(mesh, report, opts);
     INFO(report.str());
     CHECK_FALSE(res.ok());
@@ -708,8 +745,8 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   SECTION("a facet that does not have two sides") {
     /* Moving a side to another face leaves its old (face, edge) with one
        side and its new one with three. */
-    auto &s2f = mesh.ds->access_intv("m:s>f");
-    s2f[0] = s2f[0] == 1 ? 2 : 1;
+    auto const s2f = Ume::host_write(mesh.ds->access_inta("m:s>f"));
+    s2f(0) = s2f(0) == 1 ? 2 : 1;
     auto const res = SOA_Idx::audit(mesh, report, opts);
     INFO(report.str());
     CHECK_FALSE(res.ok());
@@ -765,7 +802,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   }
 
   SECTION("a face that does not name the zone of its sides") {
-    auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+    auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
     auto &f2z1 = mesh.ds->access_intv("m:f>z1");
     auto const &f2z2 = mesh.ds->caccess_intv("m:f>z2");
     int const f = s2f[0];
@@ -782,8 +819,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
     /* Force the zone-to-corner map, then move a corner to another zone.  The
        derived map is cached, so the operators would keep using the old one. */
     [[maybe_unused]] auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
-    auto &c2z = mesh.ds->access_intv("m:c>z");
-    c2z[0] = mesh.zones.size() - 1;
+    Ume::host_write(mesh.ds->access_inta("m:c>z"))(0) = mesh.zones.size() - 1;
 
     SOA_Idx::Audit_Options derived_opts;
     derived_opts.topology = false;
@@ -799,7 +835,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
 
   SECTION("a report past max_reports is left out whole") {
     [[maybe_unused]] auto const &z2c = mesh.ds->caccess_intrr("m:z>c");
-    mesh.ds->access_intv("m:c>z")[0] = mesh.zones.size() - 1;
+    Ume::host_write(mesh.ds->access_inta("m:c>z"))(0) = mesh.zones.size() - 1;
 
     SOA_Idx::Audit_Options derived_opts;
     derived_opts.topology = false;
@@ -824,9 +860,9 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
     size_t const p = first(mesh.points.mask, [](short m) { return m < 0; });
     size_t const c = first(mesh.corners.mask, [](short m) { return m >= 1; });
     size_t const s = first(mesh.sides.mask, [](short m) { return m >= 1; });
-    mesh.ds->access_vec3v("point_norm")[p] = Vec3(nan);
-    mesh.ds->access_vec3v("corner_csurf")[c] = Vec3(nan);
-    mesh.ds->access_vec3v("side_surz")[s] = Vec3(nan);
+    Ume::host_write(mesh.ds->access_vec3a("point_norm"))(p) = Vec3(nan);
+    Ume::host_write(mesh.ds->access_vec3a("corner_csurf"))(c) = Vec3(nan);
+    Ume::host_write(mesh.ds->access_vec3a("side_surz"))(s) = Vec3(nan);
 
     SOA_Idx::Audit_Options geometry_opts;
     geometry_opts.topology = false;
@@ -844,7 +880,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   /* A map that would index out of bounds has to disable the groups that would
      do the indexing, rather than let them run into undefined behavior. */
   SECTION("an unusable map disables the derived and geometry groups") {
-    mesh.ds->access_intv("m:c>p")[0] = -1;
+    Ume::host_write(mesh.ds->access_inta("m:c>p"))(0) = -1;
     auto const res = SOA_Idx::audit(mesh, report, {});
     INFO(report.str());
     CHECK_FALSE(res.ok());
@@ -860,7 +896,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
     /* Demote every corner at one point to a boundary corner, as a "boundary
        whenever its point is" mask convention would; gradzatp's point_volume
        is then zero there. */
-    auto const &c2p = mesh.ds->caccess_intv("m:c>p");
+    auto const c2p = Ume::host_index_map(*mesh.ds, "m:c>p");
     int const victim = c2p[0];
     for (int c = 0; c < mesh.corners.local_size(); ++c)
       if (c2p[c] == victim)
@@ -878,7 +914,7 @@ TEST_CASE("audit: corruption is detected", "[brick][audit]") {
   }
 
   SECTION("a face with no live side starves fcoord") {
-    auto const &s2f = mesh.ds->caccess_intv("m:s>f");
+    auto const s2f = Ume::host_index_map(*mesh.ds, "m:s>f");
     int const victim = s2f[0];
     for (int s = 0; s < mesh.sides.local_size(); ++s)
       if (s2f[s] == victim)
@@ -957,7 +993,10 @@ TEST_CASE("audit: an array of the wrong length is reported", "[brick][audit]") {
     expected = "m:s>z has 10 entries for " + std::to_string(nsides) + " sides";
   }
   SECTION("a long map") {
-    mesh.ds->access_intv("m:c>z").push_back(0);
+    auto const map = Ume::host_index_map(*mesh.ds, "m:c>z");
+    std::vector<int> longer(map.begin(), map.end());
+    longer.push_back(0);
+    Ume::assign_index_map(*mesh.ds, "m:c>z", longer);
     expected = "m:c>z has " + std::to_string(ncorners + 1) + " entries for " +
         std::to_string(ncorners) + " corners";
   }

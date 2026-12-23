@@ -47,7 +47,7 @@ protected:
 
   //! The DS_Types that can be stored in an DS_Entry
   mutable std::variant<INT_T, INTV_T, INTRR_T, DBL_T, DBLV_T, DBLRR_T, VEC3_T,
-      VEC3V_T, VEC3RR_T>
+      VEC3V_T, VEC3RR_T, INTA_T, DBLA_T, VEC3A_T>
       data_;
 
   //! A list of states that this entry can be in
@@ -132,15 +132,26 @@ public:
 
   MAKE_ACCESS(int, INT_T);
   MAKE_ACCESS(intv, INTV_T);
+  MAKE_ACCESS(inta, INTA_T);
   MAKE_ACCESS(intrr, INTRR_T);
   MAKE_ACCESS(dbl, DBL_T);
   MAKE_ACCESS(dblv, DBLV_T);
+  MAKE_ACCESS(dbla, DBLA_T);
   MAKE_ACCESS(dblrr, DBLRR_T);
   MAKE_ACCESS(vec3, VEC3_T);
   MAKE_ACCESS(vec3v, VEC3V_T);
+  MAKE_ACCESS(vec3a, VEC3A_T);
   MAKE_ACCESS(vec3rr, VEC3RR_T);
 
 #undef MAKE_ACCESS
+
+  //! True if `name` names an entry, here or in a parent, that holds a `T`
+  /*! Unlike the accessors, a missing name is an answer, not an abort, and the
+      entry is not initialized. */
+  template <typename T> [[nodiscard]] bool holds(char const *const name) const {
+    DS_Entry const *const ptr = cfind(name);
+    return ptr != nullptr && std::holds_alternative<T>(ptr->data_);
+  }
 
   //! Recursively delete this tree and its children.
   ~Datastore();

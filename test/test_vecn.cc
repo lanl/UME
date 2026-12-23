@@ -12,6 +12,8 @@
 #include "Ume/VecN.hh"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <compare>
+#include <limits>
 
 TEST_CASE("Scalar Ctor", "[vecN]") {
   Ume::VecN<int, 2> v(2);
@@ -257,6 +259,24 @@ TEST_CASE("Scalar == compares components as T", "[vecN]") {
   Ume::Vec3 const half(0.5);
   REQUIRE(half == 0.5);
   REQUIRE_FALSE(half != 0.5);
+}
+
+TEST_CASE("VecN orders by its first differing component", "[vecN]") {
+  Ume::Vec3 const a({1.0, 2.0, 3.0});
+  Ume::Vec3 const b({1.0, 2.5, 0.0});
+  REQUIRE(a < b);
+  REQUIRE(b > a);
+  REQUIRE_FALSE(b < a);
+  REQUIRE((a <=> a) == std::partial_ordering::equivalent);
+
+  // A NaN is unordered, and the components after it are not consulted.
+  Ume::Vec3 const n({1.0, std::numeric_limits<double>::quiet_NaN(), 0.0});
+  REQUIRE((a <=> n) == std::partial_ordering::unordered);
+  REQUIRE_FALSE(a < n);
+  REQUIRE_FALSE(n < a);
+
+  Ume::VecN<int, 2> const i({3, 4}), j({3, 5});
+  REQUIRE((i <=> j) == std::strong_ordering::less);
 }
 
 TEST_CASE("Scalar == on integer components", "[vecN]") {

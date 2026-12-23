@@ -26,9 +26,11 @@
 #include "Ume/Decompose.hh"
 #include "Ume/Partition.hh"
 #include "Ume/SOA_Idx_Mesh.hh"
+#include "Ume/array_types.hh"
 #include "Ume/gradient.hh"
 #include "Ume/mesh_audit.hh"
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
@@ -38,13 +40,17 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace Ume;
 using Ume::SOA_Idx::Mesh;
 using Group = Ume::Comm::Loopback::Group;
+using DBLA_T = Ume::DS_Types::DBLA_T;
 using DBLV_T = Ume::DS_Types::DBLV_T;
 using INTV_T = Ume::DS_Types::INTV_T;
+using VEC3A_T = Ume::DS_Types::VEC3A_T;
 using VEC3V_T = Ume::DS_Types::VEC3V_T;
 using VEC3_T = Ume::DS_Types::VEC3_T;
 
@@ -108,13 +114,125 @@ private:
 /*! `spiked` is a local zone index, or -1 on a rank that does not hold the
     zone being perturbed -- which still has to take the gradient, because its
     corners contribute to points that the spiked zone's rank owns. */
-VEC3V_T gradient_of_a_spike(Mesh &mesh, int const spiked) {
-  DBLV_T zfield(static_cast<std::size_t>(mesh.zones.size()), 0.0);
+VEC3A_T gradient_of_a_spike(Mesh &mesh, int const spiked) {
+  DBLA_T zfield("zfield", mesh.zones.size());
   if (spiked >= 0)
-    zfield[static_cast<std::size_t>(spiked)] = 100000.0;
-  VEC3V_T zgrad, pgrad;
+    Ume::host_write(zfield)(spiked) = 100000.0;
+  VEC3A_T zgrad("zgrad", 0), pgrad("pgrad", 0);
   Ume::gradzatz(mesh, zfield, zgrad, pgrad);
   return zgrad;
+}
+
+//! A point field's starting value on rank `r`, distinct for every element
+double point_value(int const r, std::size_t const i) {
+  return 0.1 * static_cast<double>(i + 1) + 1000.0 * r;
+}
+
+VEC3_T point_vec3(int const r, std::size_t const i) {
+  double const v = point_value(r, i);
+  return VEC3_T(std::array{v, -2.0 * v, v + 0.5});
+}
+
+//! A gathscat(SUM) of an array field leaves what the vector field does
+/*! `value(r, i)` gives element `i`'s starting value on rank `r`.  The arrays
+    are allocated here, on the main thread, and only filled and exchanged
+    inside the run. */
+template <class Vector, class Array, class Value>
+void check_array_gathscat(Value const value) {
+  Ranks ranks(mixed_spec(), "linear", 3);
+  auto const n = static_cast<std::size_t>(ranks.nparts());
+
+  /* Positive control: `perturbed` differs from `array` in one internal point
+     of rank 0, which no exchange reaches. */
+  Mesh const &first = ranks[0];
+  int internal = -1;
+  for (int p = 0; p < first.points.local_size(); ++p)
+    if (first.points.comm_type[static_cast<std::size_t>(p)] ==
+        Ume::SOA_Idx::Entity::INTERNAL) {
+      internal = p;
+      break;
+    }
+  REQUIRE(internal >= 0);
+
+  std::vector<Vector> vector(n);
+  std::vector<Array> array, perturbed;
+  for (std::size_t r = 0; r < n; ++r) {
+    auto const size =
+        static_cast<std::size_t>(ranks[static_cast<int>(r)].points.size());
+    array.emplace_back("array", size);
+    perturbed.emplace_back("perturbed", size);
+  }
+
+  ranks.group.run([&](int const r) {
+    auto const ri = static_cast<std::size_t>(r);
+    Mesh &mesh = ranks[r];
+    auto const size = static_cast<std::size_t>(mesh.points.size());
+    vector[ri].resize(size);
+    auto const h = Ume::host_overwrite(array[ri]);
+    auto const hp = Ume::host_overwrite(perturbed[ri]);
+    for (std::size_t i = 0; i < size; ++i)
+      vector[ri][i] = h(i) = hp(i) = value(r, i);
+    if (r == 0)
+      hp(static_cast<std::size_t>(internal)) = value(r, size);
+
+    mesh.points.gathscat(Ume::Comm::Op::SUM, vector[ri]);
+    mesh.points.gathscat(Ume::Comm::Op::SUM, array[ri]);
+    mesh.points.gathscat(Ume::Comm::Op::SUM, perturbed[ri]);
+  });
+
+  int moved = 0;
+  std::vector<std::pair<std::size_t, std::size_t>> differ;
+  for (std::size_t r = 0; r < n; ++r) {
+    INFO("rank " << r);
+    auto const h = Ume::host_read(array[r]);
+    auto const hp = Ume::host_read(perturbed[r]);
+    REQUIRE(h.extent(0) == vector[r].size());
+    for (std::size_t i = 0; i < vector[r].size(); ++i) {
+      INFO("point " << i);
+      CHECK(h(i) == vector[r][i]);
+      if (!(h(i) == value(static_cast<int>(r), i)))
+        moved += 1;
+      if (!(hp(i) == vector[r][i]))
+        differ.emplace_back(r, i);
+    }
+  }
+  /* Had the exchange delivered nothing, every point would still hold its
+     starting value, on both forms alike. */
+  CHECK(moved > 0);
+  CHECK(differ ==
+      std::vector<std::pair<std::size_t, std::size_t>>{
+          {0, static_cast<std::size_t>(internal)}});
+}
+
+//! Rank 0 posts `Vector` against rank 1's `Array`: `complaint`, no delivery
+/*! Buffers<Vector> and Buffers<Array> are different types with the same
+    layout, so only the tag tells them apart.  Each rank sends 10 + r to the
+    other. */
+template <class Vector, class Array>
+void check_vector_against_array(char const *const complaint) {
+  Group group(2);
+  auto exchange = [&group](int const r, auto const field) {
+    using Field = std::remove_cvref_t<decltype(field)>;
+    Ume::Comm::Neighbors const peer{{1 - r, {0}}};
+    Ume::Comm::Buffers<Field> sends(peer), recvs(peer);
+    sends.buf[0] = 10.0 + r;
+    group[r].exchange(sends, recvs);
+    return recvs.buf[0];
+  };
+  std::vector<double> got(2, -1.0);
+
+  CHECK_THROWS_WITH(group.run([&](int const r) {
+    got[static_cast<std::size_t>(r)] =
+        r == 0 ? exchange(r, Vector{}) : exchange(r, Array{});
+  }),
+      Catch::Matchers::ContainsSubstring(complaint));
+  /* Nothing is delivered when the ranks disagree. */
+  CHECK(got == std::vector<double>{0.0, 0.0});
+
+  group.run([&](int const r) {
+    got[static_cast<std::size_t>(r)] = exchange(r, Array{});
+  });
+  CHECK(got == std::vector<double>{11.0, 10.0});
 }
 
 } // namespace
@@ -206,14 +324,15 @@ TEST_CASE(
       std::vector<int> const interior = real_zones(ranks.serial);
       REQUIRE(!interior.empty());
       int const spiked = interior[interior.size() / 2];
-      VEC3V_T const want = gradient_of_a_spike(ranks.serial, spiked);
+      VEC3A_T const want = gradient_of_a_spike(ranks.serial, spiked);
+      auto const h_want = Ume::host_read(want);
 
       double scale = 0.0;
       for (int const z : interior)
-        scale = std::max(scale, vectormag(want[static_cast<std::size_t>(z)]));
+        scale = std::max(scale, vectormag(h_want(z)));
       REQUIRE(scale > 0.0);
 
-      std::vector<VEC3V_T> got(static_cast<std::size_t>(nparts));
+      std::vector<VEC3A_T> got(static_cast<std::size_t>(nparts));
       ranks.group.run([&](int const r) {
         Mesh &mesh = ranks[r];
         int local = -1;
@@ -232,12 +351,10 @@ TEST_CASE(
       int compared = 0;
       for (int r = 0; r < nparts; ++r) {
         Mesh const &mesh = ranks[r];
-        VEC3V_T const &mine = got[static_cast<std::size_t>(r)];
+        auto const mine = Ume::host_read(got[static_cast<std::size_t>(r)]);
         for (int const z : real_zones(mesh)) {
           int const g = ranks.d.zones.global_index(r, z);
-          worst = std::max(worst,
-              vectormag(mine[static_cast<std::size_t>(z)] -
-                  want[static_cast<std::size_t>(g)]));
+          worst = std::max(worst, vectormag(mine(z) - h_want(g)));
           compared += 1;
         }
       }
@@ -273,6 +390,12 @@ TEST_CASE("loopback: with its exchanges made, every boundary point has a "
     INFO("rank " << r << '\n' << report[static_cast<std::size_t>(r)].str());
     CHECK(failed[static_cast<std::size_t>(r)] == 0);
   }
+}
+
+TEST_CASE("loopback: a gathered sum of an array field is the vector field's",
+    "[loopback]") {
+  SECTION("double") { check_array_gathscat<DBLV_T, DBLA_T>(point_value); }
+  SECTION("Vec3") { check_array_gathscat<VEC3V_T, VEC3A_T>(point_vec3); }
 }
 
 /* ---------------------------- misuse is reported -------------------------- */
@@ -314,6 +437,21 @@ TEST_CASE("loopback: a rank that skips an exchange nobody needed it for is "
           "went on to 1"));
   CHECK(got[0] == 12);
   CHECK(got[2] == 10);
+}
+
+TEST_CASE("loopback: a vector field exchanged against an array field is "
+          "reported",
+    "[loopback]") {
+  SECTION("double") {
+    check_vector_against_array<DBLV_T, DBLA_T>(
+        "rank 1 is exchanging double array elements while another rank is "
+        "exchanging double");
+  }
+  SECTION("Vec3") {
+    check_vector_against_array<VEC3V_T, VEC3A_T>(
+        "rank 1 is exchanging Vec3 array elements while another rank is "
+        "exchanging Vec3");
+  }
 }
 
 TEST_CASE("loopback: what a body throws comes out of run", "[loopback]") {

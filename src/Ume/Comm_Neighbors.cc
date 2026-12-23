@@ -26,6 +26,14 @@ bool Comm::elements_unique(Neighbors const &neighs) {
   return std::ranges::adjacent_find(all) == all.end();
 }
 
+bool Comm::elements_unique_per_remote(Neighbors const &neighs) {
+  return std::ranges::all_of(neighs, [](Neighbor const &n) {
+    std::vector<int> elements(n.elements);
+    std::ranges::sort(elements);
+    return std::ranges::adjacent_find(elements) == elements.end();
+  });
+}
+
 template <>
 void write_bin<Comm::Neighbors>(
     std::ostream &os, Ume::Comm::Neighbors const &nvec) {

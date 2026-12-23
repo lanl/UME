@@ -28,6 +28,17 @@ if (UME_SERIAL)
   message(STATUS "Using the Kokkos::Serial backend.")
 endif()
 
+# Build option to make DefaultMemSpace CudaSpace (the default) rather than
+# CudaUVMSpace under CUDA; doc/testing.md has the timings of both.  Set here
+# for the same reason as UME_SERIAL: it changes DefaultMemSpace in
+# mem_exec_spaces.hh.  It has no effect without CUDA.
+option(UME_DISCRETE_DEVICE_MEMORY
+  "Keep CUDA allocations in CudaSpace rather than CudaUVMSpace" ON)
+if (UME_DISCRETE_DEVICE_MEMORY)
+  add_compile_definitions(UME_DISCRETE_DEVICE_MEMORY)
+  message(STATUS "Using discrete device memory (CudaSpace) under CUDA.")
+endif()
+
 include(pkgs/Catch2Support)
 include(pkgs/DoxygenSupport)
 include(pkgs/KokkosSupport)

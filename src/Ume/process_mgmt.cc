@@ -19,10 +19,13 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <cxxabi.h>
 #ifdef HAVE_MPI
 #include <mpi.h>
 #endif
-#ifndef __CUDACC__
+/* libunwind is host-only: keep it out of CUDA builds and out of HIP's device
+   pass, which compiles this file for the GPU too. */
+#if !defined(__CUDACC__) && !defined(__HIP_DEVICE_COMPILE__)
 #ifndef NO_LIBUNWIND
 #define UNW_LOCAL_ONLY
 #include <libunwind.h>
@@ -30,19 +33,19 @@
 #endif
 
 static bool ume_is_initialized = false;
-[[maybe_unused]] static bool ume_is_finalized = false;
+static bool ume_is_finalized = false;
 
 namespace {
 
 void show_backtrace() {
-#ifndef __CUDACC__
+#if !defined(__CUDACC__) && !defined(__HIP_DEVICE_COMPILE__)
 #ifdef NO_LIBUNWIND
   std::printf("No libunwind backtrace available on this platform.\n");
 #else
   /* Limit on the number of stack frames output.
    * Set to a large number to disable. */
   constexpr int max_stack_frames = 0xFFFF;
-  constexpr int namelen = 512;
+  constexpr int namelen = 0xFFF;
 
   unw_context_t uc;
   if (unw_getcontext(&uc)) {
@@ -69,9 +72,13 @@ void show_backtrace() {
           ip = 0xDEADBEEF;
         if (unw_get_reg(&cursor, UNW_REG_SP, &sp))
           sp = 0xDEADBEEF;
+        int status = 0;
+        char *demangled = abi::__cxa_demangle(procname, nullptr, nullptr,
+            &status);
         std::printf("%2d: ip = %#010lx, sp = %#014lx: %s\n", stack_frame_count,
             static_cast<unsigned long>(ip), static_cast<unsigned long>(sp),
-            procname);
+            status == 0 ? demangled : procname);
+        std::free(demangled);
       }
     }
     stack_frame_count += 1;
@@ -138,14 +145,34 @@ namespace Ume {
 void initialize(int &argc, char *argv[]) {
   Kokkos::initialize(argc, argv);
 
+  /* Several drivers report a bad input by calling exit() from deep inside a
+     parser, which skips the finalize() at the end of main.  Kokkos then tears
+     its backend down during static destruction, which the CUDA backend reports
+     as a cudaErrorCudartUnloading abort -- turning a clean "bad input" exit
+     into a crash.  exit() runs atexit handlers and static destructors in the
+     reverse order of registration and construction, so registering finalize()
+     after Kokkos::initialize and the first GetMemPool() have constructed their
+     statics means exit() runs it while both still exist; finalize() finalizes
+     the pool. */
+  GetMemPool();
+  static bool at_exit_registered = false;
+  if (!at_exit_registered) {
+    at_exit_registered = true;
+    std::atexit([] { finalize(); });
+  }
+
   if (!GetMemPool().IsInitialized()) {
     GetMemPool().IsInitialized() = true;
 
     GetMemPool().IsPoolEnabled() = true;
 
-    /* Set pool defaults if environment variables are not set */
+    /* Set pool defaults if environment variables are not set.  The pool is
+       allocated in full here, in DefaultMemSpace, once per rank, whether or
+       not anything claims from it: ranks that share a device each allocate
+       this much.  MEMORY_POOL_SIZE_MB sets a larger pool where one is
+       needed. */
     constexpr unsigned blockSizeBytes = 128;
-    constexpr size_t defaultSizeMB = 8000;
+    constexpr size_t defaultSizeMB = 1024;
     constexpr size_t bytesPerMB = 1024 * 1024;
 
     const size_t poolSizeMB =
@@ -159,9 +186,12 @@ void initialize(int &argc, char *argv[]) {
   ume_is_initialized = true;
 }
 
-/* First finalize the memory pool, then Kokkos */
+/* First finalize the memory pool, then Kokkos.
+   Idempotent: initialize() registers this with atexit() to cover the drivers
+   that exit() out of a parser, so it can run both explicitly and again at
+   exit. */
 void finalize() {
-  if (ume_is_initialized) {
+  if (ume_is_initialized && !ume_is_finalized) {
     GetMemPool().Pool().Finalize();
     Kokkos::finalize();
   }

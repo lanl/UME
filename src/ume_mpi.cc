@@ -21,6 +21,26 @@
   an arbitray string provided on the command line, and <pe> is a rank number
   with a printf format of "%05d" (zero-filled, five digits)
 
+  With the environment variable UME_CHECKSUMS set to anything but "" or "0",
+  each rank prints a line per output of the run -- the two gradient pairs and
+  the face areas -- once every timed section is over:
+
+      checksum PE<pe> <output> n=<count> sum=<weighted sum> hash=<hex>
+
+  `sum` adds every element (a Vec3 as x + 2y + 3z) in long double; `hash` is
+  a 64-bit FNV-1a over the elements' bit patterns in index order.  These are
+  how a change that moves data between ranks or between host and device is
+  checked against the code before it: the driver's gradient comparison checks
+  one computation against another on the same data, and cannot see an
+  exchange that left every rank with the same wrong answer.
+
+  Only a deterministic run can be compared bit for bit, by `hash` or by
+  `sum`: the same build and rank count, and no atomic or reduction whose
+  order varies from run to run -- one host thread (OMP_NUM_THREADS=1), and
+  no GPU, whose atomics carry no ordering guarantee.  Otherwise compare `sum`
+  within a tolerance, and only where it does not cancel: a sum near zero next
+  to elements of order one carries none of their digits.
+
   ### Comparing a partitioned run against a serial one
 
   A one-rank partition is the mesh it came from, so
@@ -42,10 +62,14 @@
 #include "Ume/renumbering.hh"
 #include "Ume/utils.hh"
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <format>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -57,7 +81,9 @@
 
 using Mesh = Ume::SOA_Idx::Mesh;
 using DBLV_T = typename Ume::DS_Types::DBLV_T;
+using DBLA_T = typename Ume::DS_Types::DBLA_T;
 using VEC3V_T = typename Ume::DS_Types::VEC3V_T;
+using VEC3A_T = typename Ume::DS_Types::VEC3A_T;
 using VEC3_T = typename Ume::DS_Types::VEC3_T;
 
 namespace {
@@ -277,7 +303,7 @@ bool read_zone_gids(std::string const &basename, int const mype,
 
 bool write_reference(std::string const &path, Mesh const &mesh,
     std::vector<int> const &zgid, Test_Field const field, int const spike,
-    VEC3V_T const &zgrad) {
+    VEC3A_T const &zgrad) {
   std::ofstream os(path);
   if (!os) {
     std::cerr << "Unable to open file \"" << path << "\" for writing."
@@ -302,8 +328,9 @@ bool write_reference(std::string const &path, Mesh const &mesh,
   /* At least the 17 significant digits a double needs to round-trip through
      decimal, so the reference is exact. */
   os << std::scientific << std::setprecision(17);
+  auto const h_zgrad = Ume::host_read(zgrad);
   for (int const z : real) {
-    VEC3_T const &g = zgrad[static_cast<std::size_t>(z)];
+    VEC3_T const &g = h_zgrad(z);
     os << zgid[static_cast<std::size_t>(z)] << ' ' << g[0] << ' ' << g[1] << ' '
        << g[2] << '\n';
   }
@@ -372,9 +399,10 @@ bool read_reference(std::string const &path, Reference &ref) {
     A zone is a mismatch unless its error is known to be within the tolerance,
     so a NaN gradient is one, and so is every zone if `tol` is a NaN. */
 int compare_reference(Reference const &ref, Mesh const &mesh,
-    std::vector<int> const &zgid, VEC3V_T const &zgrad, double const tol,
+    std::vector<int> const &zgid, VEC3A_T const &zgrad, double const tol,
     std::ostream &os) {
   double const allowed = tol * ref.scale;
+  auto const h_zgrad = Ume::host_read(zgrad);
   int bad = 0, checked = 0;
   double worst = 0.0;
 
@@ -390,16 +418,15 @@ int compare_reference(Reference const &ref, Mesh const &mesh,
       continue;
     }
     checked += 1;
-    double const err =
-        vectormag(zgrad[static_cast<std::size_t>(z)] - it->second);
+    double const err = vectormag(h_zgrad(z) - it->second);
     /* Both tests are written so that a NaN fails and sticks: std::max would
        drop it, and `err > allowed` is false for it. */
     if (std::isnan(err) || err > worst)
       worst = err;
     if (!(err <= allowed)) {
       os << "PE" << mesh.mype << " zone " << z << " (global " << gid
-         << "): " << zgrad[static_cast<std::size_t>(z)] << " vs. " << it->second
-         << ", off by " << err << '\n';
+         << "): " << h_zgrad(z) << " vs. " << it->second << ", off by " << err
+         << '\n';
       bad += 1;
     }
   }
@@ -412,36 +439,26 @@ int compare_reference(Reference const &ref, Mesh const &mesh,
 // Unused: its call in main is commented out.
 [[maybe_unused]] bool test_point_gathscat(Mesh &mesh);
 void report_stencil_diffs(Mesh const &mesh, int const &centered_zone_index,
-    VEC3V_T const &zgrad, VEC3V_T const &pgrad);
+    VEC3A_T const &zgrad, VEC3A_T const &pgrad);
+bool checksums_requested();
+template <class Field>
+void print_checksum(int const mype, char const *const name, Field const &field);
 
 } // namespace
 
-int main(int argc, char *argv[]) {
-  /* Initialize MPI and instantiate the MPI Transport. */
-  Ume::Comm::MPI comm(&argc, &argv);
-
-  /* Initialize Kokkos and the memory pool. This should happen right
-   * after the call to MPI_Init for best performance, and before parse_args:
-   * it strips the --kokkos-* arguments, which parse_args would reject. */
-  Ume::initialize(argc, argv);
-
-  /* Leave main only through teardown() or comm.abort(): mpiexec reports a
-     rank that skips MPI_Finalize() as having died, even on --help.  The early
-     returns below are safe only because they fail alike on every rank. */
-  auto teardown = [&comm](int status) {
-    Ume::finalize();
-    comm.stop();
-    return status;
-  };
-
+/*! The body of ume_mpi, so that the Mesh and every array field are
+    destroyed before main() calls Ume::finalize(). */
+static int run(int argc, char *argv[], Ume::Comm::MPI &comm) {
+  /* The early returns below are safe only because they fail alike on every
+     rank. */
   Options opt;
   switch (parse_args(argc, argv, comm.pe(), comm.numpe(), opt)) {
   case Parse::RUN:
     break;
   case Parse::HELP:
-    return teardown(EXIT_SUCCESS);
+    return EXIT_SUCCESS;
   case Parse::ERROR:
-    return teardown(EXIT_FAILURE);
+    return EXIT_FAILURE;
   }
   size_t const ic = opt.iterations;
   bool const referencing = !opt.dump_grad.empty() || !opt.compare.empty();
@@ -459,7 +476,7 @@ int main(int argc, char *argv[]) {
       usage_error(comm.pe(), "--field ", field_name(*opt.field),
           " contradicts \"", opt.compare, "\", which is a ",
           field_name(ref.field), " reference");
-      return teardown(EXIT_FAILURE);
+      return EXIT_FAILURE;
     }
     field = ref.field;
   }
@@ -572,13 +589,14 @@ int main(int argc, char *argv[]) {
   /* The spike is zero but in zone czi; quadratic sets every zone.  A ghost
    * of the spiked zone is left at zero: `gradzatz` reads the field only
    * through corners with `mask >= 1`, and a ghost zone has none. */
-  DBLV_T zfield(mesh.zones.size(), 0.0);
+  DBLA_T zfield("zfield", mesh.zones.size());
   if (czi >= 0)
-    zfield[czi] = 100000.0;
+    Ume::host_write(zfield)(czi) = 100000.0;
   if (field == Test_Field::QUADRATIC) {
     auto const &zcoord = mesh.ds->caccess_vec3v("zcoord");
-    for (std::size_t z = 0; z < zfield.size(); ++z)
-      zfield[z] = quadratic_field(zcoord[z]);
+    auto const h_zfield = Ume::host_overwrite(zfield);
+    for (std::size_t z = 0; z < h_zfield.extent(0); ++z)
+      h_zfield(z) = quadratic_field(zcoord[z]);
   }
 
   if (comm.pe() == 0)
@@ -588,7 +606,7 @@ int main(int argc, char *argv[]) {
    * Here we run the computation once to initialize mesh structures
    * and time only the second run. We then run the same computations
    * using inverted connectivities. */
-  VEC3V_T pgrad, zgrad;
+  VEC3A_T pgrad("pgrad", 0), zgrad("zgrad", 0);
   Ume::Timer orig_time;
   Ume::gradzatz(mesh, zfield, zgrad, pgrad);
   orig_time.start();
@@ -597,7 +615,7 @@ int main(int argc, char *argv[]) {
   }
   orig_time.stop();
 
-  VEC3V_T pgrad_invert, zgrad_invert;
+  VEC3A_T pgrad_invert("pgrad_invert", 0), zgrad_invert("zgrad_invert", 0);
   Ume::Timer invert_time;
   Ume::gradzatz_invert(mesh, zfield, zgrad_invert, pgrad_invert);
   invert_time.start();
@@ -640,9 +658,8 @@ int main(int argc, char *argv[]) {
     std::cout << "Computing face areas..." << std::endl;
 
   /* Do a face area computation on the mesh making use of the MPI comm
-   * stencil. First create a result vector and initialize to an
-   * impossible value. */
-  DBLV_T face_area(mesh.faces.size(), -100000.0);
+   * stencil. */
+  DBLA_T face_area("face_area", mesh.faces.size());
   Ume::Timer face_time;
   Ume::calc_face_area(mesh, face_area);
   face_time.start();
@@ -677,6 +694,15 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  /* Outside the timed sections: host_read() syncs each output to the host. */
+  if (checksums_requested()) {
+    print_checksum(comm.pe(), "zgrad", zgrad);
+    print_checksum(comm.pe(), "pgrad", pgrad);
+    print_checksum(comm.pe(), "zgrad_invert", zgrad_invert);
+    print_checksum(comm.pe(), "pgrad_invert", pgrad_invert);
+    print_checksum(comm.pe(), "face_area", face_area);
+  }
+
   if (comm.pe() == 0)
     std::cout << "Done." << std::endl;
 
@@ -691,7 +717,25 @@ int main(int argc, char *argv[]) {
                 << std::endl;
   }
 
-  return teardown(status);
+  return status;
+}
+
+int main(int argc, char *argv[]) {
+  Ume::Comm::MPI comm(&argc, &argv);
+
+  /* Initialize Kokkos and the memory pool, before parse_args: it strips the
+   * --kokkos-* arguments, which parse_args would reject. */
+  Ume::initialize(argc, argv);
+
+  /* run() has to return here on every path but comm.abort(): mpiexec reports
+     a rank that skips MPI_Finalize() as having died, even on --help. */
+  auto teardown = [&comm](int status) {
+    Ume::finalize();
+    comm.stop();
+    return status;
+  };
+
+  return teardown(run(argc, argv, comm));
 }
 
 namespace {
@@ -759,22 +803,24 @@ bool test_point_gathscat(Mesh &mesh) {
    the other ranks' seeds reach this rank's gradients too, so the lines appear
    where the kernels are right. */
 void report_stencil_diffs(Mesh const &mesh, int const &centered_zone_index,
-    VEC3V_T const &zgrad, VEC3V_T const &pgrad) {
+    VEC3A_T const &zgrad, VEC3A_T const &pgrad) {
   auto const &kztyp = mesh.zones.mask;
   auto const &z2pz = mesh.ds->caccess_intrr("m:z>pz");
   auto const &z2p = mesh.ds->caccess_intrr("m:z>p");
   auto const &kptyp = mesh.points.mask;
+  auto const h_zgrad = Ume::host_read(zgrad);
+  auto const h_pgrad = Ume::host_read(pgrad);
   std::vector<int> grad_zones;
   for (int z = 0; z < mesh.zones.size(); ++z) {
     if (z == centered_zone_index || kztyp[z] < 1)
       continue;
-    if (zgrad[z] != 0.0)
+    if (h_zgrad(z) != 0.0)
       grad_zones.push_back(z);
   }
 
   std::vector<int> grad_points;
   for (int p = 0; p < mesh.points.size(); ++p) {
-    if (kptyp[p] > 0 && pgrad[p] != 0.0)
+    if (kptyp[p] > 0 && h_pgrad(p) != 0.0)
       grad_points.push_back(p);
   }
 
@@ -797,6 +843,46 @@ void report_stencil_diffs(Mesh const &mesh, int const &centered_zone_index,
               << grad_points.size() << " expected "
               << z2p.size(centered_zone_index) << '\n';
   }
+}
+
+bool checksums_requested() {
+  char const *const value = std::getenv("UME_CHECKSUMS");
+  return value != nullptr && *value != '\0' && std::string_view{value} != "0";
+}
+
+constexpr int num_components(double) { return 1; }
+constexpr int num_components(VEC3_T const &) { return 3; }
+double component(double const v, int) { return v; }
+double component(VEC3_T const &v, int const k) { return v[k]; }
+
+/* Print rank `mype`'s checksum line for the output `field`: its element
+   count, its weighted sum and a hash of its bit patterns (see the file
+   comment).  The whole line is written with one call, so that the ranks'
+   lines cannot interleave. */
+template <class Field>
+void print_checksum(
+    int const mype, char const *const name, Field const &field) {
+  auto const &h = Ume::host_read(field);
+  std::size_t const n = Ume::field_size(field);
+  long double sum = 0.0L;
+  std::uint64_t hash = 0xcbf29ce484222325ULL; // FNV-1a offset basis
+  for (std::size_t i = 0; i < n; ++i) {
+    auto const &e = h[i];
+    for (int k = 0; k < num_components(e); ++k) {
+      double const c = component(e, k);
+      sum += static_cast<long double>(k + 1) * c;
+      auto bits = std::bit_cast<std::uint64_t>(c);
+      for (int b = 0; b < 8; ++b, bits >>= 8) {
+        hash ^= bits & 0xffU;
+        hash *= 0x100000001b3ULL; // FNV-1a prime
+      }
+    }
+  }
+  std::string const line = std::format("checksum PE{} {} n={} sum={:.17g} "
+                                       "hash={:016x}\n",
+      mype, name, n, static_cast<double>(sum), hash);
+  std::fputs(line.c_str(), stdout);
+  std::fflush(stdout);
 }
 
 } // namespace

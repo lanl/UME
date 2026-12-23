@@ -33,7 +33,7 @@ some example driver executables.
 | Package | Version | Needed | CMake option | Without it |
 |---|---|---|---|---|
 | [CMake](https://cmake.org) | 3.20 or later | always | | |
-| [Kokkos](https://kokkos.org) | 4.6 or later | always | | |
+| [Kokkos](https://kokkos.org) | 4.7.1 or later | always | | |
 | A threads library | | always | | |
 | MPI | | no | `USE_MPI=YES` | `ume_mpi` is not built |
 | [Catch2](https://github.com/catchorg/Catch2) | 3 or later | unless switched off | `USE_CATCH2=NO` | no tests |
@@ -43,9 +43,10 @@ some example driver executables.
 | [Doxygen](https://www.doxygen.nl) | | no | none: used if found | no `doxygen` target |
 | [libhugetlbfs](https://github.com/libhugetlbfs/libhugetlbfs) | | no | `UME_HUGEPAGES=YES` | |
 
-A Kokkos built with its CUDA backend needs the CUDA toolkit as well, and
-Doxygen draws its diagrams with `dot` from
-[Graphviz](https://graphviz.org) if that is installed.
+A Kokkos built with its CUDA backend needs the CUDA toolkit as well,
+13.2 or later. `doc/testing.md` explains both minimums, and lists the
+stacks UME has been validated on. Doxygen draws its diagrams with `dot`
+from [Graphviz](https://graphviz.org) if that is installed.
 
 The files in `cmake/pkgs/` are what find these packages, and are the
 authority on this table. Four of the packages have no option: a build
@@ -87,6 +88,12 @@ CMake options that are not package-specific include:
   bit-identical, because `gradzatz` accumulates its point sums with
   `Kokkos::atomic_add` outside the `Kokkos::Serial` space and the order is
   then not fixed.
+* `UME_DISCRETE_DEVICE_MEMORY=NO` keeps CUDA allocations in unified
+  memory (`Kokkos::CudaUVMSpace`) rather than in discrete device memory
+  (`Kokkos::CudaSpace`), the default. It has no effect on other
+  backends: HIP and SYCL always use discrete device memory. On a GPU
+  without concurrent managed access, such as under WSL2, the kernels
+  run far slower in unified memory; see `doc/testing.md`.
 * `UME_HUGEPAGES=YES` will link with the [HugeTLB
   Pages](https://www.kernel.org/doc/html/latest/admin-guide/mm/hugetlbpage.html)
   library. If properly configured, this can dramatically speed up the
@@ -138,6 +145,14 @@ file (distributed separately). Or
 Where there is expected to be a set of files named as if generated
 with `sprintf(filename, '%s.%05d.ume', prefix, rank)` for 0 <= rank <
 n. 
+
+With `UME_CHECKSUMS=1` in the environment, every rank of `ume_mpi`
+also prints a checksum line for each output (the gradients and the face
+areas) once the timed sections are over: a weighted sum and a hash of
+the bit patterns. Comparing them between two builds checks a change
+against the code before it. Only a deterministic run (the same build and
+rank count, `OMP_NUM_THREADS=1`, no GPU) can be compared bit for bit;
+otherwise compare the sums within a tolerance. See `src/ume_mpi.cc`.
 
 `ume_mpi --field spike|quadratic` chooses the zone field the gradients
 are taken of. The default, `spike`, is zero but in one zone of each

@@ -29,13 +29,13 @@ Sides::Sides(Mesh *mesh) : Entity{mesh} {
   ds().insert("m:s>p1", std::make_unique<Ume::DS_Entry>(Types::INTV));
   ds().insert("m:s>p2", std::make_unique<Ume::DS_Entry>(Types::INTV));
   // Index of the mesh face of z that contains e
-  ds().insert("m:s>f", std::make_unique<Ume::DS_Entry>(Types::INTV));
+  ds().insert("m:s>f", std::make_unique<Ume::DS_Entry>(Types::INTA));
   // Indices of the corners of z that this side intersects
   ds().insert("m:s>c1", std::make_unique<Ume::DS_Entry>(Types::INTV));
   ds().insert("m:s>c2", std::make_unique<Ume::DS_Entry>(Types::INTV));
   /* The indices of the sides adjacent to this one.  Note that one of these
      will belong to another zone. */
-  ds().insert("m:s>s2", std::make_unique<Ume::DS_Entry>(Types::INTV));
+  ds().insert("m:s>s2", std::make_unique<Ume::DS_Entry>(Types::INTA));
   ds().insert("m:s>s3", std::make_unique<Ume::DS_Entry>(Types::INTV));
   ds().insert("m:s>s4", std::make_unique<Ume::DS_Entry>(Types::INTV));
   ds().insert("m:s>s5", std::make_unique<Ume::DS_Entry>(Types::INTV));
@@ -51,10 +51,10 @@ void Sides::write(std::ostream &os) const {
   IVWRITE("m:s>p1");
   IVWRITE("m:s>p2");
   IVWRITE("m:s>e");
-  IVWRITE("m:s>f");
+  IAWRITE("m:s>f");
   IVWRITE("m:s>c1");
   IVWRITE("m:s>c2");
-  IVWRITE("m:s>s2");
+  IAWRITE("m:s>s2");
   IVWRITE("m:s>s3");
   IVWRITE("m:s>s4");
   IVWRITE("m:s>s5");
@@ -68,10 +68,10 @@ void Sides::read(std::istream &is) {
   IVREAD("m:s>p1");
   IVREAD("m:s>p2");
   IVREAD("m:s>e");
-  IVREAD("m:s>f");
+  IAREAD("m:s>f");
   IVREAD("m:s>c1");
   IVREAD("m:s>c2");
-  IVREAD("m:s>s2");
+  IAREAD("m:s>s2");
   IVREAD("m:s>s3");
   IVREAD("m:s>s4");
   IVREAD("m:s>s5");
@@ -79,8 +79,8 @@ void Sides::read(std::istream &is) {
 
 bool Sides::operator==(Sides const &rhs) const {
   return (Entity::operator==(rhs) && EQOP("m:s>z") && EQOP("m:s>p1") &&
-      EQOP("m:s>p2") && EQOP("m:s>e") && EQOP("m:s>f") && EQOP("m:s>c1") &&
-      EQOP("m:s>c2") && EQOP("m:s>s2") && EQOP("m:s>s3") && EQOP("m:s>s4") &&
+      EQOP("m:s>p2") && EQOP("m:s>e") && IAEQOP("m:s>f") && EQOP("m:s>c1") &&
+      EQOP("m:s>c2") && IAEQOP("m:s>s2") && EQOP("m:s>s3") && EQOP("m:s>s4") &&
       EQOP("m:s>s5"));
 }
 
@@ -90,10 +90,10 @@ void Sides::resize(int const local, int const total, int const ghost) {
   RESIZE("m:s>p1", total);
   RESIZE("m:s>p2", total);
   RESIZE("m:s>e", total);
-  RESIZE("m:s>f", total);
+  ARESIZE("m:s>f", total);
   RESIZE("m:s>c1", total);
   RESIZE("m:s>c2", total);
-  RESIZE("m:s>s2", total);
+  ARESIZE("m:s>s2", total);
   RESIZE("m:s>s3", total);
   RESIZE("m:s>s4", total);
   RESIZE("m:s>s5", total);
@@ -107,7 +107,7 @@ bool Sides::VAR_side_surf::init_() const {
   auto const &s2p1 = caccess_intv("m:s>p1");
   auto const &s2p2 = caccess_intv("m:s>p2");
   auto const &s2e = caccess_intv("m:s>e");
-  auto const &s2f = caccess_intv("m:s>f");
+  auto const &s2f = caccess_inta("m:s>f");
   auto const &s2z = caccess_intv("m:s>z");
 
   auto const &ex = caccess_vec3v("ecoord");
@@ -128,7 +128,7 @@ bool Sides::VAR_side_surf::init_() const {
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
   Kokkos::View<const int *, HostSpace> h_s2p2(s2p2.data(), s2p2.size());
   Kokkos::View<const int *, HostSpace> h_s2e(s2e.data(), s2e.size());
-  Kokkos::View<const int *, HostSpace> h_s2f(s2f.data(), s2f.size());
+  auto const h_s2f = Ume::host_read(s2f);
   Kokkos::View<const int *, HostSpace> h_s2z(s2z.data(), s2z.size());
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
 
@@ -165,22 +165,21 @@ bool Sides::VAR_side_surz::init_() const {
 
   auto const &s2p1 = caccess_intv("m:s>p1");
   auto const &s2p2 = caccess_intv("m:s>p2");
-  auto const &s2f = caccess_intv("m:s>f");
+  auto const &s2f = caccess_inta("m:s>f");
 
   auto const &fx = caccess_vec3v("fcoord");
   auto const &px = caccess_vec3v("pcoord");
 
   auto const &smask{sides().mask};
-  auto &side_surz = mydata_vec3v();
-  side_surz.assign(sll, VEC3_T(0.0)); //
-
-  Kokkos::View<Vec3 *, HostSpace> h_side_surz_k(
-      side_surz.data(), side_surz.size());
+  auto &side_surz = mydata_vec3a();
+  /* Only the local sides are set below; the ghosts are left zero for the
+     scatter. */
+  auto const h_side_surz_k = Ume::array_realloc_host(side_surz, sll);
   Kokkos::View<const Vec3 *, HostSpace> h_fx(fx.data(), fx.size());
   Kokkos::View<const Vec3 *, HostSpace> h_px(px.data(), px.size());
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
   Kokkos::View<const int *, HostSpace> h_s2p2(s2p2.data(), s2p2.size());
-  Kokkos::View<const int *, HostSpace> h_s2f(s2f.data(), s2f.size());
+  auto const h_s2f = Ume::host_read(s2f);
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
 
   Kokkos::parallel_for(
@@ -208,7 +207,7 @@ bool Sides::VAR_side_vol::init_() const {
   auto const &s2z = caccess_intv("m:s>z");
   auto const &s2p1 = caccess_intv("m:s>p1");
   auto const &s2p2 = caccess_intv("m:s>p2");
-  auto const &s2f = caccess_intv("m:s>f");
+  auto const &s2f = caccess_inta("m:s>f");
   auto const &px = caccess_vec3v("pcoord");
   auto const &zx = caccess_vec3v("zcoord");
   auto const &fx = caccess_vec3v("fcoord");
@@ -224,7 +223,7 @@ bool Sides::VAR_side_vol::init_() const {
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
   Kokkos::View<const int *, HostSpace> h_s2p2(s2p2.data(), s2p2.size());
   Kokkos::View<const int *, HostSpace> h_s2z(s2z.data(), s2z.size());
-  Kokkos::View<const int *, HostSpace> h_s2f(s2f.data(), s2f.size());
+  auto const h_s2f = Ume::host_read(s2f);
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
 
   Kokkos::parallel_for(

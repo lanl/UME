@@ -21,6 +21,9 @@ endif()
 
 # UME standard tests
 
+# custom_main.cc, not Catch2WithMain: some of these tests construct array
+# fields, which need Kokkos initialized first.  Ume::initialize leaves MPI to
+# Comm::MPI.
 add_executable(ume_tests
   test_comm_buffers.cc
   test_datastore.cc
@@ -29,10 +32,11 @@ add_executable(ume_tests
   test_io.cc
   test_utils.cc
   test_vecn.cc
+  custom_main.cc
 )
 
 target_link_libraries(ume_tests PRIVATE
-  Ume Catch2::Catch2WithMain)
+  Ume Catch2::Catch2)
 
 # HAVE_MPI, among others: test_comm_buffers.cc exchanges through Comm::MPI when
 # the library was built with it.
@@ -53,9 +57,14 @@ catch_discover_tests(ume_tests PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 4)
 # Note: UME_SERIAL is defined in the top-level CMakeLists.txt.
 
 add_executable(ume_gpu_tests
+  test_array_io.cc
   test_atomic_add.cc
   test_brick.cc
+  test_device_mirror.cc
+  test_device_mirror_layout.cc
+  device_mirror_layout_other.cc
   test_loopback.cc
+  test_mem_pool.cc
   test_mesh.cc
   test_partition.cc
   test_scratch_arrays.cc
@@ -320,37 +329,31 @@ set_tests_properties(scale_mesh_intact_mesh PROPERTIES
   TIMEOUT 90)
 
 # An output file that opens but cannot be written, as on a full disk, has to
-# fail the run as well: an unchecked write left an empty file, printed "Done."
-# and exited 0.  A file-size limit of zero stands in for the full disk, with
-# SIGXFSZ ignored so that the write fails with EFBIG instead of killing the
-# process; the limit does not apply to the read.  scale_mesh_intact_mesh, the
-# same mesh with no limit, is the control.  Registered only without MPI: an MPI
-# build's scale_mesh starts as an OpenMPI singleton, and on Linux its PMIx
-# startup cannot create its shared-memory segment under the zero limit
-# (PMIX_ERR_OUT_OF_RESOURCE), so MPI_Init aborts before the write is tried.
-# write_mesh's stream check has no MPI branch, and the non-MPI builds run it.
-# The check runs sh, which sets both and execs scale_mesh, for the reason
-# txt2bin_output_over_size_limit gives.
-if(UNIX AND NOT USE_MPI)
-  add_test(NAME scale_mesh_write_size_limited_mesh
+# fail the run as well: without the check after the write, scale_mesh prints
+# "Done." and exits 0.  The output is a link to /dev/full, which opens and then
+# fails every write with ENOSPC, as a full disk does.  A zero file-size limit
+# would serve where there is no /dev/full, but it covers the whole process: on
+# an MI300A (ROCm 6.4.2) a file the HIP runtime writes during Kokkos' start-up
+# fell under it, and the run died with "LLVM ERROR: IO failure on output
+# stream: File too large".  scale_mesh_intact_mesh, the same mesh written to a
+# regular file, is the control.
+if(EXISTS /dev/full)
+  file(CREATE_LINK /dev/full ${_scale_mesh_dir}/full_disk.00001.00000.ume
+    SYMBOLIC)
+  add_test(NAME scale_mesh_write_full_disk_mesh
     COMMAND write_zone_mask_mesh
-      ${_scale_mesh_dir}/size_limited.00000.ume 1 1 -1 -1)
-  set_tests_properties(scale_mesh_write_size_limited_mesh PROPERTIES
-    FIXTURES_SETUP scale_mesh_size_limited_input)
-  set(_scale_mesh_size_limited_args
-    -c "trap '' XFSZ && ulimit -f 0 && exec \"$0\" \"$@\""
-    $<TARGET_FILE:scale_mesh> ${_scale_mesh_dir}/size_limited 1)
-  list(JOIN _scale_mesh_size_limited_args "$<SEMICOLON>"
-    _scale_mesh_size_limited_args)
-  add_test(NAME scale_mesh_output_over_size_limit
+      ${_scale_mesh_dir}/full_disk.00000.ume 1 1 -1 -1)
+  set_tests_properties(scale_mesh_write_full_disk_mesh PROPERTIES
+    FIXTURES_SETUP scale_mesh_full_disk_input)
+  add_test(NAME scale_mesh_output_on_full_disk
     COMMAND ${CMAKE_COMMAND}
-      -DPROGRAM=sh
-      "-DARGS=${_scale_mesh_size_limited_args}"
+      -DPROGRAM=$<TARGET_FILE:scale_mesh>
+      "-DARGS=${_scale_mesh_dir}/full_disk$<SEMICOLON>1"
       -DSTATUS=1
-      "-DEXPECT=Unable to write a mesh to file \"[^\"]*/size_limited\\.00001\\.00000\\.ume\"\\.[\r\n]+Aborting\\."
+      "-DEXPECT=Unable to write a mesh to file \"[^\"]*/full_disk\\.00001\\.00000\\.ume\"\\.[\r\n]+Aborting\\."
       ${_exit_status_check})
-  set_tests_properties(scale_mesh_output_over_size_limit PROPERTIES
-    FIXTURES_REQUIRED scale_mesh_size_limited_input
+  set_tests_properties(scale_mesh_output_on_full_disk PROPERTIES
+    FIXTURES_REQUIRED scale_mesh_full_disk_input
     TIMEOUT 90)
 endif()
 
@@ -391,6 +394,10 @@ function(add_scale_mesh_stitch_test name expected)
     COMMAND ${CMAKE_COMMAND}
       -DPROGRAM=$<TARGET_FILE:point_mesh>
       "-DARGS=print$<SEMICOLON>${_output}"
+      # point_mesh initializes Kokkos, which warns about an unset
+      # OMP_PROC_BIND on stderr; the check matches stderr after stdout against
+      # an anchored pattern, so keep it quiet.
+      -DENV=OMP_PROC_BIND=false
       -DSTATUS=0
       "-DEXPECT=^${expected}$"
       ${_exit_status_check})
@@ -421,8 +428,10 @@ target_compile_definitions(entity_mesh PRIVATE ${COMMON_COMPILE_DEFINITIONS})
 # copied half had mask 0, which every kernel skips, and no subsets, and the
 # offset turned each sentinel into the original's last entity: a boundary
 # face's missing second zone, `m:f>z2 == -1`, became a zone of the original.
-# The expected lines are entity_mesh's mesh doubled along x by hand.  The
-# output is removed before the stitch, as for the point meshes above.
+# The -1 in `m:c>z`, an INTA_T map, checks the INTA_T overload of
+# update_entity too.  The expected lines are entity_mesh's mesh doubled along
+# x by hand.  The output is removed before the stitch, as for the point meshes
+# above.
 set(_entity_lines
   "points lsize 4 size 4"
   "points mask: 1 -1 1 -1"
@@ -465,7 +474,7 @@ set(_entity_lines
   "m:s>s4: 1 0 3 2"
   "m:s>s5: 1 -1 3 -1"
   "m:c>p: 0 1 2 3"
-  "m:c>z: 0 1 2 3"
+  "m:c>z: 0 -1 2 -1"
   "m:a>z: 1 3"
   "m:a>f: 2 5"
   "m:a>p: 1 3"
@@ -496,6 +505,8 @@ add_test(NAME scale_mesh_stitched_entities
   COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:entity_mesh>
     "-DARGS=print$<SEMICOLON>${_entity_output}"
+    # OMP_PROC_BIND for the reason add_scale_mesh_stitch_test gives.
+    -DENV=OMP_PROC_BIND=false
     -DSTATUS=0
     "-DEXPECT=^${_entity_expected}[\r\n]*$"
     ${_exit_status_check})
@@ -687,12 +698,11 @@ endif()
 # txt2bin_point_mesh.txt is a one-point mesh in the text format.  A binary
 # file that opens but cannot be written has to fail the conversion: an
 # unchecked write left an empty file, which the verification read then took
-# for a mesh (and a Debug build stopped at an assertion in it).  The zero
-# file-size limit, with SIGXFSZ ignored, is scale_mesh_output_over_size_limit's.
-# The check runs sh, which sets both and execs txt2bin: set on the cmake that
-# runs the check instead, the limit would reach txt2bin but the ignored
-# SIGXFSZ would not, since execute_process resets the child's signals.
-# txt2bin_point_mesh, the same conversion with no limit, is the control.
+# for a mesh (and a Debug build stopped at an assertion in it).
+# txt2bin_output_on_full_disk converts to /dev/full, for the reason
+# scale_mesh_output_on_full_disk gives.  Without the check after the write,
+# the run exits 2 instead, from the verification read of /dev/full's zeros.
+# txt2bin_point_mesh, the same conversion to a regular file, is the control.
 set(_txt2bin_dir ${CMAKE_CURRENT_BINARY_DIR}/txt2bin_meshes)
 file(MAKE_DIRECTORY ${_txt2bin_dir})
 set(_txt2bin_input ${CMAKE_CURRENT_SOURCE_DIR}/txt2bin_point_mesh.txt)
@@ -739,20 +749,15 @@ add_test(NAME txt2bin_long_line
     ${_exit_status_check})
 set_tests_properties(txt2bin_truncated_input txt2bin_long_line
   PROPERTIES TIMEOUT 90)
-if(UNIX)
-  set(_size_limited_args
-    -c "trap '' XFSZ && ulimit -f 0 && exec \"$0\" \"$@\""
-    $<TARGET_FILE:txt2bin> ${_txt2bin_input}
-    ${_txt2bin_dir}/size_limited.ume)
-  list(JOIN _size_limited_args "$<SEMICOLON>" _size_limited_args)
-  add_test(NAME txt2bin_output_over_size_limit
+if(EXISTS /dev/full)
+  add_test(NAME txt2bin_output_on_full_disk
     COMMAND ${CMAKE_COMMAND}
-      -DPROGRAM=sh
-      "-DARGS=${_size_limited_args}"
+      -DPROGRAM=$<TARGET_FILE:txt2bin>
+      "-DARGS=${_txt2bin_input}$<SEMICOLON>/dev/full"
       -DSTATUS=4
-      "-DEXPECT=Unable to write a mesh to file \"[^\"]*/size_limited\\.ume\"\\."
+      "-DEXPECT=Unable to write a mesh to file \"/dev/full\"\\."
       ${_exit_status_check})
-  set_tests_properties(txt2bin_output_over_size_limit PROPERTIES TIMEOUT 90)
+  set_tests_properties(txt2bin_output_on_full_disk PROPERTIES TIMEOUT 90)
 endif()
 
 # UME driver startup tests
@@ -1004,6 +1009,36 @@ if(TARGET ume_mpi)
       "-DEXPECT=unexpected argument \"extra\" after the basename.*Usage: ume_mpi \\[options\\] <basename>"
       ${_ume_mpi_check}
     WORKING_DIRECTORY ${_zone_mask_dir})
+  # UME_CHECKSUMS prints a line per output on each rank, after the last timed
+  # section (the renumbering, skipped on this mesh, is the last).  The mesh's
+  # zone gradients are four zero Vec3s and its point gradients and face areas
+  # are empty, so every value is fixed: an empty output hashes to the FNV-1a
+  # offset basis.  Unset, or set to 0, it prints none.
+  add_test(NAME ume_mpi_checksums
+    COMMAND ${CMAKE_COMMAND}
+      -DARGS=lower-interior
+      -DENV=UME_CHECKSUMS=1
+      -DSTATUS=0
+      "-DEXPECT=Skipping renumbering.*checksum PE0 zgrad n=4 sum=0 hash=0243cfa845185aa5\n.*checksum PE0 pgrad n=0 sum=0 hash=cbf29ce484222325\n.*checksum PE0 zgrad_invert n=4 sum=0 hash=0243cfa845185aa5\n.*checksum PE0 pgrad_invert n=0 sum=0 hash=cbf29ce484222325\n.*checksum PE0 face_area n=0 sum=0 hash=cbf29ce484222325\n.*Done\\."
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_checksums_off_by_default
+    COMMAND ${CMAKE_COMMAND}
+      -DARGS=lower-interior
+      -DSTATUS=0
+      "-DEXPECT=Checking gradient result.*Done\\."
+      "-DREJECT=checksum PE"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
+  add_test(NAME ume_mpi_checksums_zero_is_off
+    COMMAND ${CMAKE_COMMAND}
+      -DARGS=lower-interior
+      -DENV=UME_CHECKSUMS=0
+      -DSTATUS=0
+      "-DEXPECT=Checking gradient result.*Done\\."
+      "-DREJECT=checksum PE"
+      ${_ume_mpi_check}
+    WORKING_DIRECTORY ${_zone_mask_dir})
   set_tests_properties(
     ume_mpi_no_interior_zone ume_mpi_interior_zones_in_lower_half
     ume_mpi_nan_gradient_reported ume_mpi_long_basename ume_mpi_truncated_mesh
@@ -1011,7 +1046,9 @@ if(TARGET ume_mpi)
     ume_mpi_iteration_count ume_mpi_missing_iteration_count
     ume_mpi_unknown_argument ume_mpi_argument_after_iteration_count
     ume_mpi_unknown_field ume_mpi_missing_field
-    ume_mpi_quadratic_no_interior_zone PROPERTIES
+    ume_mpi_quadratic_no_interior_zone
+    ume_mpi_checksums ume_mpi_checksums_off_by_default
+    ume_mpi_checksums_zero_is_off PROPERTIES
     FIXTURES_REQUIRED ume_mpi_zone_mask_meshes
     TIMEOUT 90)
 

@@ -60,8 +60,8 @@ bool Points::VAR_point_to_zones::init_() const {
   int const pll = points().size();
   int const cll = corners().size();
   int const zll = zones().size();
-  auto const &c2z{caccess_intv("m:c>z")};
-  auto const &c2p{caccess_intv("m:c>p")};
+  auto const c2z{Ume::host_read(caccess_inta("m:c>z"))};
+  auto const c2p{Ume::host_read(caccess_inta("m:c>p"))};
   auto &p2zs = mydata_intrr();
 
   p2zs.init(pll);
@@ -85,23 +85,19 @@ bool Points::VAR_point_norm::init_() const {
   int const pll = points().size();
   int const pl = points().local_size();
   int const sl = sides().local_size();
-  auto const &s2s2{caccess_intv("m:s>s2")};
+  auto const &s2s2{caccess_inta("m:s>s2")};
   auto const &s2p1{caccess_intv("m:s>p1")};
   auto const &s2p2{caccess_intv("m:s>p2")};
-  auto const &side_surz{caccess_vec3v("side_surz")};
+  auto const &side_surz{caccess_vec3a("side_surz")};
   auto const &smask{sides().mask};
   auto const &pmask{points().mask};
-  auto &point_norm = mydata_vec3v();
+  auto &point_norm = mydata_vec3a();
 
-  point_norm.resize(pll, Vec3(0.0));
-
-  Kokkos::View<Vec3 *, HostSpace> h_point_norm_k(
-      point_norm.data(), point_norm.size());
-  Kokkos::View<const Vec3 *, HostSpace> h_side_surz(
-      side_surz.data(), side_surz.size());
+  auto const h_point_norm_k = Ume::array_realloc_host(point_norm, pll);
+  auto const h_side_surz = Ume::host_read(side_surz);
   Kokkos::View<const int *, HostSpace> h_s2p1(s2p1.data(), s2p1.size());
   Kokkos::View<const int *, HostSpace> h_s2p2(s2p2.data(), s2p2.size());
-  Kokkos::View<const int *, HostSpace> h_s2s2(s2s2.data(), s2s2.size());
+  auto const h_s2s2 = Ume::host_read(s2s2);
   Kokkos::View<const short *, HostSpace> h_smask(smask.data(), smask.size());
   Kokkos::View<const short *, HostSpace> h_pmask(pmask.data(), pmask.size());
 
@@ -120,10 +116,13 @@ bool Points::VAR_point_norm::init_() const {
      parallel sum. */
   points().gathscat(Comm::Op::SUM, point_norm);
 
+  /* Ask for the host side again rather than keep the view from before the
+     exchange: the gathscat is what last wrote it. */
+  auto const h_point_norm = Ume::host_write(point_norm);
   Kokkos::parallel_for("normalize_point_norm",
       Kokkos::RangePolicy<HostExecSpace>(0, pl), [&](const int p) {
         if (h_pmask(p) < 0) {
-          normalize(h_point_norm_k(p));
+          normalize(h_point_norm(p));
         }
       });
 
@@ -134,7 +133,7 @@ bool Points::VAR_point_to_real_corners::init_() const {
   VAR_INIT_PREAMBLE("VAR_point_to_zones");
   int const pll = points().size();
   int const cl = corners().local_size();
-  auto const &c2p{caccess_intv("m:c>p")};
+  auto const c2p{Ume::host_read(caccess_inta("m:c>p"))};
   auto const &cmask{corners().mask};
   auto &p2rc = mydata_intrr();
 

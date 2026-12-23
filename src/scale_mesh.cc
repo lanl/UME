@@ -23,6 +23,8 @@
 #include "Ume/Comm_MPI.hh"
 #include "Ume/DS_Types.hh"
 #include "Ume/SOA_Idx_Mesh.hh"
+#include "Ume/mem_exec_spaces.hh"
+#include "Ume/process_mgmt.hh"
 #include "Ume/utils.hh"
 #include <algorithm>
 #include <cassert>
@@ -78,42 +80,50 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
-  Ume::SOA_Idx::Mesh mesh;
-
   int mype = 0;
 #ifdef HAVE_MPI
   Ume::Comm::MPI comm(&argc, &argv);
-  mesh.comm = &comm;
 
   mype = comm.pe();
 #endif
   if (mype == 0)
     std::cout << "Initializing mesh..." << std::endl;
 
+  Ume::initialize(argc, argv);
+
   /* From here on every exit goes through the one comm.stop() below: a failure
      that returned from main left MPI unfinalized, which a launcher reports as
      an improper exit. */
   int status = 0;
-  if (!read_mesh(argv[1], mype, mesh) || !is_serial(mesh)) {
-    std::cerr << "Aborting." << std::endl;
-    status = 1;
-  } else {
-    if (mype == 0)
-      std::cout << "Scaling mesh by a factor of " << scale << "..."
-                << std::endl;
-
-    scale_mesh(scale, mesh);
-
-    if (mype == 0)
-      std::cout << "Writing scaled mesh..." << std::endl;
-
-    if (!write_mesh(argv[1], mype, scale, mesh)) {
+  /* Scoped so that `mesh` is destroyed before Ume::finalize() below. */
+  {
+    Ume::SOA_Idx::Mesh mesh;
+#ifdef HAVE_MPI
+    mesh.comm = &comm;
+#endif
+    if (!read_mesh(argv[1], mype, mesh) || !is_serial(mesh)) {
       std::cerr << "Aborting." << std::endl;
       status = 1;
-    } else if (mype == 0) {
-      std::cout << "Done." << std::endl;
+    } else {
+      if (mype == 0)
+        std::cout << "Scaling mesh by a factor of " << scale << "..."
+                  << std::endl;
+
+      scale_mesh(scale, mesh);
+
+      if (mype == 0)
+        std::cout << "Writing scaled mesh..." << std::endl;
+
+      if (!write_mesh(argv[1], mype, scale, mesh)) {
+        std::cerr << "Aborting." << std::endl;
+        status = 1;
+      } else if (mype == 0) {
+        std::cout << "Done." << std::endl;
+      }
     }
   }
+
+  Ume::finalize();
 #ifdef HAVE_MPI
   comm.stop();
 #endif
@@ -224,6 +234,17 @@ void update_entity(Ume::DS_Types::INTV_T &map, const int iter_start,
   }
 }
 
+//! update_entity for an array (host and device) map
+/*! Applied to the host side, which host_write() syncs first: the copied half
+    is derived from the original half. */
+void update_entity(Ume::DS_Types::INTA_T &map, const int iter_start,
+    const int iter_end, const int delta) {
+  auto const h_map = Ume::host_write(map);
+  for (int e = iter_start; e < iter_end; ++e) {
+    h_map(e) = offset_index(h_map(e - iter_start), delta);
+  }
+}
+
 void stitch(Ume::SOA_Idx::Mesh &mesh, const int dim) {
   //! ----- Points -----
   // Double Number of Points
@@ -282,8 +303,8 @@ void stitch(Ume::SOA_Idx::Mesh &mesh, const int dim) {
   double_entity_count(mesh.corners);
 
   // Update Corner Maps of new Corners
-  auto &c_to_p_map = mesh.ds->access_intv("m:c>p");
-  auto &c_to_z_map = mesh.ds->access_intv("m:c>z");
+  auto &c_to_p_map = mesh.ds->access_inta("m:c>p");
+  auto &c_to_z_map = mesh.ds->access_inta("m:c>z");
 
   update_entity(c_to_p_map, original_corners_total, new_corners_total,
       original_points_total);
@@ -301,10 +322,10 @@ void stitch(Ume::SOA_Idx::Mesh &mesh, const int dim) {
   auto &s_to_e_map = mesh.ds->access_intv("m:s>e");
   auto &s_to_p1_map = mesh.ds->access_intv("m:s>p1");
   auto &s_to_p2_map = mesh.ds->access_intv("m:s>p2");
-  auto &s_to_f_map = mesh.ds->access_intv("m:s>f");
+  auto &s_to_f_map = mesh.ds->access_inta("m:s>f");
   auto &s_to_c1_map = mesh.ds->access_intv("m:s>c1");
   auto &s_to_c2_map = mesh.ds->access_intv("m:s>c2");
-  auto &s_to_s2_map = mesh.ds->access_intv("m:s>s2");
+  auto &s_to_s2_map = mesh.ds->access_inta("m:s>s2");
   auto &s_to_s3_map = mesh.ds->access_intv("m:s>s3");
   auto &s_to_s4_map = mesh.ds->access_intv("m:s>s4");
   auto &s_to_s5_map = mesh.ds->access_intv("m:s>s5");

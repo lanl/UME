@@ -17,6 +17,7 @@
 */
 
 #include "Ume/Mesh_Base.hh"
+#include "index_map_access.hh"
 #include "Ume/SOA_Idx_Mesh.hh"
 #include "Ume/face_area.hh"
 #include "Ume/gradient.hh"
@@ -182,11 +183,15 @@ TEST_CASE("an empty mesh can still derive its variables", "[mesh]") {
   for (Ume::SOA_Idx::Entity *e : entities)
     e->resize(0, 0, 0);
 
-  for (char const *name : {"zcoord", "fcoord", "ecoord", "side_surf",
-           "side_surz", "corner_csurf", "point_norm"})
+  for (char const *name : {"zcoord", "fcoord", "ecoord", "side_surf"})
     CHECK(mesh.ds->caccess_vec3v(name).empty());
-  for (char const *name : {"side_vol", "corner_vol"})
-    CHECK(mesh.ds->caccess_dblv(name).empty());
+  CHECK(mesh.ds->caccess_dblv("side_vol").empty());
+  /* The array fields are DualViews, which have extent() rather than
+     empty(). */
+  CHECK(mesh.ds->caccess_dbla("corner_vol").extent(0) == 0);
+  CHECK(mesh.ds->caccess_vec3a("corner_csurf").extent(0) == 0);
+  CHECK(mesh.ds->caccess_vec3a("point_norm").extent(0) == 0);
+  CHECK(mesh.ds->caccess_vec3a("side_surz").extent(0) == 0);
   /* The ragged derivations index their accumulators with `at()`, so all they
      have to do here is not throw -- there are no rows to look at. */
   for (char const *name :
@@ -197,22 +202,22 @@ TEST_CASE("an empty mesh can still derive its variables", "[mesh]") {
      their own arrays, so they have to survive the empty mesh too.  The gradient
      outputs start non-empty so that the size checks see the kernels resize
      them. */
-  Ume::DS_Types::DBLV_T const zone_field;
-  Ume::DS_Types::VEC3V_T zone_gradient{Ume::DS_Types::VEC3_T(1.0)};
-  Ume::DS_Types::VEC3V_T point_gradient{Ume::DS_Types::VEC3_T(1.0)};
+  Ume::DS_Types::DBLA_T const zone_field("zone_field", 0);
+  Ume::DS_Types::VEC3A_T zone_gradient("zone_gradient", 1);
+  Ume::DS_Types::VEC3A_T point_gradient("point_gradient", 1);
   Ume::gradzatz(mesh, zone_field, zone_gradient, point_gradient);
-  CHECK(zone_gradient.empty());
-  CHECK(point_gradient.empty());
+  CHECK(zone_gradient.extent(0) == 0);
+  CHECK(point_gradient.extent(0) == 0);
 
-  zone_gradient.assign(1, Ume::DS_Types::VEC3_T(1.0));
-  point_gradient.assign(1, Ume::DS_Types::VEC3_T(1.0));
+  Ume::array_realloc(zone_gradient, 1);
+  Ume::array_realloc(point_gradient, 1);
   Ume::gradzatz_invert(mesh, zone_field, zone_gradient, point_gradient);
-  CHECK(zone_gradient.empty());
-  CHECK(point_gradient.empty());
+  CHECK(zone_gradient.extent(0) == 0);
+  CHECK(point_gradient.extent(0) == 0);
 
   /* calc_face_area fills a caller-sized output, so there is nothing to check
      beyond surviving the call. */
-  Ume::DS_Types::DBLV_T face_area;
+  Ume::DS_Types::DBLA_T face_area("face_area", 0);
   Ume::calc_face_area(mesh, face_area);
 }
 
@@ -221,8 +226,9 @@ namespace {
 /* The number of faces whose area is not `reference` to rounding.  Concurrent
    atomic adds may sum a face's sides in any order, so the comparison is not
    exact. */
-std::size_t count_wrong_areas(Ume::DS_Types::DBLV_T const &face_area,
-    Ume::DS_Types::DBLV_T const &reference) {
+template <class FaceAreas>
+std::size_t count_wrong_areas(
+    FaceAreas const &face_area, Ume::DS_Types::DBLV_T const &reference) {
   std::size_t wrong = 0;
   for (std::size_t f = 0; f < reference.size(); ++f)
     if (!(std::abs(face_area[f] - reference[f]) <= 1e-12 * reference[f]))
@@ -294,10 +300,11 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
   std::vector<int> side_of_slot(nside);
   std::iota(side_of_slot.begin(), side_of_slot.end(), 0);
   std::shuffle(side_of_slot.begin(), side_of_slot.end(), std::mt19937{8});
-  auto &s_to_f = mesh.ds->access_intv("m:s>f");
+  /* m:s>f and m:s>s2 are array fields, so they are built here and stored
+     through the helper below; the other side maps are filled in place. */
+  Ume::DS_Types::INTV_T s_to_f(nside), s_to_s2(nside);
   auto &s_to_p1 = mesh.ds->access_intv("m:s>p1");
   auto &s_to_p2 = mesh.ds->access_intv("m:s>p2");
-  auto &s_to_s2 = mesh.ds->access_intv("m:s>s2");
   for (int f = 0; f < nface; ++f) {
     for (int k = 0; k < sides_per_zone; ++k) {
       int const s = side_of_slot[2 * sides_per_zone * f + k];
@@ -315,11 +322,13 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
                                               : short{1};
     }
   }
+  Ume::Test::set_index_map(*mesh.ds, "m:s>f", s_to_f);
+  Ume::Test::set_index_map(*mesh.ds, "m:s>s2", s_to_s2);
 
   /* The single-threaded reference: the first zone's sides of each face that
      this rank owns.  It reads the same side_surz the kernel does, so it holds
      whatever the face centers came out as. */
-  auto const &surz = mesh.ds->caccess_vec3v("side_surz");
+  auto const surz = Ume::host_read(mesh.ds->caccess_vec3a("side_surz"));
   Ume::DS_Types::DBLV_T reference(nface, 0.0);
   int degenerate = 0;
   for (int f = 0; f < nface; ++f) {
@@ -338,13 +347,15 @@ TEST_CASE("face areas take one side of each pair, whichever thread runs it",
   doubled[0] *= 2.0;
   REQUIRE(count_wrong_areas(doubled, reference) == 1);
 
-  Ume::DS_Types::DBLV_T face_area(nface);
+  Ume::DS_Types::DBLA_T face_area("face_area", nface);
   for (int rep = 0; rep < repetitions; ++rep) {
-    std::fill(face_area.begin(), face_area.end(), -1.0);
     Ume::calc_face_area(mesh, face_area);
     INFO("repetition " << rep);
-    CHECK(count_wrong_areas(face_area, reference) == 0);
+    CHECK(count_wrong_areas(Ume::host_read(face_area), reference) == 0);
   }
+  /* The same control, on the array the kernel wrote. */
+  Ume::host_write(face_area)(0) *= 2.0;
+  CHECK(count_wrong_areas(Ume::host_read(face_area), reference) == 1);
 }
 
 namespace {
@@ -430,9 +441,9 @@ TEST_CASE("zone and face centroids count every point, whichever thread "
     std::fill(mesh.zones.mask.begin(), mesh.zones.mask.end(), short{1});
     std::fill(mesh.faces.mask.begin(), mesh.faces.mask.end(), short{1});
 
-    auto &c_to_z = mesh.ds->access_intv("m:c>z");
-    auto &c_to_p = mesh.ds->access_intv("m:c>p");
-    auto &s_to_f = mesh.ds->access_intv("m:s>f");
+    /* The corner maps and m:s>f are INTA_T, so build them host-side and store
+       them through the helper; m:s>p1 is INTV_T and is filled in place. */
+    Ume::DS_Types::INTV_T c_to_z(nmember), c_to_p(nmember), s_to_f(nmember);
     auto &s_to_p1 = mesh.ds->access_intv("m:s>p1");
     for (int m = 0; m < nmember; ++m) {
       c_to_z[m] = s_to_f[m] = elem_of(m);
@@ -440,6 +451,9 @@ TEST_CASE("zone and face centroids count every point, whichever thread "
       mesh.corners.mask[m] = mesh.sides.mask[m] =
           is_masked(m) ? short{0} : short{1};
     }
+    Ume::Test::set_index_map(*mesh.ds, "m:c>z", c_to_z);
+    Ume::Test::set_index_map(*mesh.ds, "m:c>p", c_to_p);
+    Ume::Test::set_index_map(*mesh.ds, "m:s>f", s_to_f);
 
     Ume::DS_Types::VEC3V_T const zone_reference =
         serial_centroids(nelem, c_to_z, c_to_p, mesh.corners.mask, pcoord);
@@ -799,7 +813,8 @@ void populate(Mesh &mesh, bool const with_iotas) {
   if (with_iotas)
     maps.insert(maps.end(), {"m:a>z", "m:a>f", "m:a>p", "m:a>e", "m:a>s"});
   for (char const *const map : maps)
-    mesh.ds->access_intv(map) = distinct_values<int>(next, total);
+    Ume::Test::set_index_map(
+        *mesh.ds, map, distinct_values<int>(next, total));
 }
 
 /* Whether `is` has been read to its end. */
@@ -910,8 +925,8 @@ TEST_CASE("mesh: write and read round trip", "[mesh][io]") {
    That used to be asserted inside every OVERWRITE unpack, with a std::set
    built on every call in every build; Mesh::read checks it once instead, and
    fails the stream on a mesh that breaks it.  A source can have a copy on
-   several remotes, so mySrcs may name an entity twice, and has to be let
-   through. */
+   several remotes, or several on one, so mySrcs may name an entity twice,
+   and has to be let through. */
 TEST_CASE("mesh: read refuses a copy listed twice", "[mesh][io][comm]") {
   using Ume::SOA_Idx::Entity;
   using Change = void (*)(Entity &);
@@ -927,6 +942,12 @@ TEST_CASE("mesh: read refuses a copy listed twice", "[mesh][io][comm]") {
           [](Entity &e) {
             e.mySrcs.push_back(
                 {e.mySrcs.front().pe + 1, {e.mySrcs.front().elements.front()}});
+          },
+          false},
+      {"a source twice under one remote",
+          [](Entity &e) {
+            e.mySrcs.front().elements.push_back(
+                e.mySrcs.front().elements.front());
           },
           false},
       {"a copy under two remotes",

@@ -15,6 +15,8 @@
 
 #include "Ume/mesh_audit.hh"
 #include "Ume/CSR.hh"
+#include "Ume/array_types.hh"
+#include "Ume/index_map.hh"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -32,7 +34,6 @@ namespace SOA_Idx {
 
 namespace {
 
-using INTV = DS_Types::INTV_T;
 using INTRR = DS_Types::INTRR_T;
 using SHORTV = std::vector<short>;
 
@@ -166,10 +167,10 @@ private:
   //! Entity sizes: `X_ll` counts the ghosts, `X_l` does not
   int const pll_, pl_, ell_, fll_, fl_, zll_, zl_, cll_, cl_, sll_, sl_, all_;
 
-  INTV const &s2z_, &s2p1_, &s2p2_, &s2e_, &s2f_, &s2c1_, &s2c2_, &s2s2_,
-      &s2s3_, &s2s4_, &s2s5_;
-  INTV const &c2p_, &c2z_, &e2p1_, &e2p2_, &f2z1_, &f2z2_;
-  INTV const &a2z_, &a2f_, &a2p_, &a2e_, &a2s_;
+  std::span<int const> const s2z_, s2p1_, s2p2_, s2e_, s2f_, s2c1_, s2c2_,
+      s2s2_, s2s3_, s2s4_, s2s5_;
+  std::span<int const> const c2p_, c2z_, e2p1_, e2p2_, f2z1_, f2z2_;
+  std::span<int const> const a2z_, a2f_, a2p_, a2e_, a2s_;
   SHORTV const &pmask_, &emask_, &fmask_, &zmask_, &cmask_, &smask_, &amask_;
 
   //! Every index a lazy derivation will use is in range
@@ -185,28 +186,28 @@ Auditor::Auditor(Mesh const &mesh, std::ostream &os, Audit_Options const &opts)
       zll_{mesh.zones.size()}, zl_{mesh.zones.local_size()},
       cll_{mesh.corners.size()}, cl_{mesh.corners.local_size()},
       sll_{mesh.sides.size()}, sl_{mesh.sides.local_size()},
-      all_{mesh.iotas.size()}, s2z_{mesh.ds->caccess_intv("m:s>z")},
-      s2p1_{mesh.ds->caccess_intv("m:s>p1")},
-      s2p2_{mesh.ds->caccess_intv("m:s>p2")},
-      s2e_{mesh.ds->caccess_intv("m:s>e")},
-      s2f_{mesh.ds->caccess_intv("m:s>f")},
-      s2c1_{mesh.ds->caccess_intv("m:s>c1")},
-      s2c2_{mesh.ds->caccess_intv("m:s>c2")},
-      s2s2_{mesh.ds->caccess_intv("m:s>s2")},
-      s2s3_{mesh.ds->caccess_intv("m:s>s3")},
-      s2s4_{mesh.ds->caccess_intv("m:s>s4")},
-      s2s5_{mesh.ds->caccess_intv("m:s>s5")},
-      c2p_{mesh.ds->caccess_intv("m:c>p")},
-      c2z_{mesh.ds->caccess_intv("m:c>z")},
-      e2p1_{mesh.ds->caccess_intv("m:e>p1")},
-      e2p2_{mesh.ds->caccess_intv("m:e>p2")},
-      f2z1_{mesh.ds->caccess_intv("m:f>z1")},
-      f2z2_{mesh.ds->caccess_intv("m:f>z2")},
-      a2z_{mesh.ds->caccess_intv("m:a>z")},
-      a2f_{mesh.ds->caccess_intv("m:a>f")},
-      a2p_{mesh.ds->caccess_intv("m:a>p")},
-      a2e_{mesh.ds->caccess_intv("m:a>e")},
-      a2s_{mesh.ds->caccess_intv("m:a>s")}, pmask_{mesh.points.mask},
+      all_{mesh.iotas.size()}, s2z_{host_index_map(*mesh.ds, "m:s>z")},
+      s2p1_{host_index_map(*mesh.ds, "m:s>p1")},
+      s2p2_{host_index_map(*mesh.ds, "m:s>p2")},
+      s2e_{host_index_map(*mesh.ds, "m:s>e")},
+      s2f_{host_index_map(*mesh.ds, "m:s>f")},
+      s2c1_{host_index_map(*mesh.ds, "m:s>c1")},
+      s2c2_{host_index_map(*mesh.ds, "m:s>c2")},
+      s2s2_{host_index_map(*mesh.ds, "m:s>s2")},
+      s2s3_{host_index_map(*mesh.ds, "m:s>s3")},
+      s2s4_{host_index_map(*mesh.ds, "m:s>s4")},
+      s2s5_{host_index_map(*mesh.ds, "m:s>s5")},
+      c2p_{host_index_map(*mesh.ds, "m:c>p")},
+      c2z_{host_index_map(*mesh.ds, "m:c>z")},
+      e2p1_{host_index_map(*mesh.ds, "m:e>p1")},
+      e2p2_{host_index_map(*mesh.ds, "m:e>p2")},
+      f2z1_{host_index_map(*mesh.ds, "m:f>z1")},
+      f2z2_{host_index_map(*mesh.ds, "m:f>z2")},
+      a2z_{host_index_map(*mesh.ds, "m:a>z")},
+      a2f_{host_index_map(*mesh.ds, "m:a>f")},
+      a2p_{host_index_map(*mesh.ds, "m:a>p")},
+      a2e_{host_index_map(*mesh.ds, "m:a>e")},
+      a2s_{host_index_map(*mesh.ds, "m:a>s")}, pmask_{mesh.points.mask},
       emask_{mesh.edges.mask}, fmask_{mesh.faces.mask}, zmask_{mesh.zones.mask},
       cmask_{mesh.corners.mask}, smask_{mesh.sides.mask},
       amask_{mesh.iotas.mask} {}
@@ -1001,10 +1002,10 @@ void Auditor::derived() {
 void Auditor::geometry() {
   auto const &pcoord = m_.ds->caccess_vec3v("pcoord");
   auto const &side_vol = m_.ds->caccess_dblv("side_vol");
-  auto const &side_surz = m_.ds->caccess_vec3v("side_surz");
-  auto const &corner_vol = m_.ds->caccess_dblv("corner_vol");
-  auto const &csurf = m_.ds->caccess_vec3v("corner_csurf");
-  auto const &point_norm = m_.ds->caccess_vec3v("point_norm");
+  auto const side_surz = host_read(m_.ds->caccess_vec3a("side_surz"));
+  auto const corner_vol = host_read(m_.ds->caccess_dbla("corner_vol"));
+  auto const csurf = host_read(m_.ds->caccess_vec3a("corner_csurf"));
+  auto const point_norm = host_read(m_.ds->caccess_vec3a("point_norm"));
 
   start("pcoord is finite");
   for (int p = 0; p < pll_ && !enough(); ++p) {
@@ -1315,7 +1316,7 @@ void Auditor::census() {
      Corners fed exclusively by phantom (smask < 0) sides have
      corner_vol == 0 and are numerically inert. */
   if (opt_.geometry && ranges_ok_) {
-    auto const &corner_vol = m_.ds->caccess_dblv("corner_vol");
+    auto const corner_vol = host_read(m_.ds->caccess_dbla("corner_vol"));
     int neg_vol_corners{0};
     for (int c = 0; c < cl_; ++c)
       if (cmask_[c] < 0 && corner_vol[c] != 0.0)
@@ -1401,7 +1402,7 @@ std::vector<std::string> array_length_problems(Mesh const &mesh) {
   };
   check("pcoord", mesh.ds->caccess_vec3v("pcoord").size(), points);
   for (auto const &[name, of] : maps)
-    check(name, mesh.ds->caccess_intv(name).size(), of);
+    check(name, host_index_map(*mesh.ds, name).size(), of);
   for (Kind const &k : {points, edges, faces, zones, corners, sides, iotas}) {
     Entity const &e = *k.entity;
     int const n = e.size(), l = e.local_size();
